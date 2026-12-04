@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v5.99
+# PREPARADOR XMENU v6.00
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -17275,7 +17275,9 @@ function Get-CaminhoLprMacs {
 
 function Get-LprMacs {
     # MAC do PC da impressora de cada porta, guardado entre uma abertura e outra
-    param([string]$Arquivo = (Get-CaminhoLprMacs))
+    # -ComTarefa: completa com o MAC que a tarefa "Preparador XMenu - Corrigir LPR" guardou sozinha (ex.: o PC da
+    # impressora estava desligado quando o Preparador abriu e ligou depois). O que ja esta no arquivo da janela vale.
+    param([string]$Arquivo = (Get-CaminhoLprMacs), [switch]$ComTarefa)
     $macs = @{}
     try {
         if (Test-Path -LiteralPath $Arquivo) {
@@ -17284,6 +17286,14 @@ function Get-LprMacs {
         }
     }
     catch {}
+    if ($ComTarefa -and $env:ProgramFiles) {
+        $arqTarefa = Join-Path $env:ProgramFiles "Preparador XMenu\CorrigirLpr\lpr_mac_portas.json"
+        if ($arqTarefa -ne $Arquivo) {
+            foreach ($kv in @((Get-LprMacs -Arquivo $arqTarefa).GetEnumerator())) {
+                if ("$($kv.Value)" -ne "" -and "$($macs[$kv.Key])" -eq "") { $macs[$kv.Key] = "$($kv.Value)" }
+            }
+        }
+    }
     return $macs
 }
 
@@ -18079,7 +18089,7 @@ function Find-CorrecoesLprPorMac {
             # Na abertura do Preparador, consulta o registro e testa o LPD antes de carregar as impressoras.
             $portas = @(@(Get-PortasLpr) + @(Get-PortasLprTcp))
             if ($portas.Count -eq 0) { return $correcoes }
-            $Macs = Get-LprMacs
+            $Macs = Get-LprMacs -ComTarefa
             $comMac = @($portas | Where-Object { "$($_.Servidor)" -ne "" -and $Macs.ContainsKey($_.Porta) })
             if ($comMac.Count -eq 0) { return $correcoes }
             $noAr = @(Test-PortaVarios -Ips @($comMac | ForEach-Object { $_.Servidor } | Select-Object -Unique) -Porta $portaLpd -TimeoutMs 1200)
@@ -18089,7 +18099,7 @@ function Find-CorrecoesLprPorMac {
             try { $emUso = @(Get-Printer -ErrorAction Stop | ForEach-Object { $_.PortName }) } catch {}
             $PortasParadas = @($semResposta | Where-Object { $emUso -contains $_.Porta })
         }
-        if ($null -eq $Macs) { $Macs = Get-LprMacs }
+        if ($null -eq $Macs) { $Macs = Get-LprMacs -ComTarefa }
         $paradas = @($PortasParadas | Where-Object { $Macs.ContainsKey($_.Porta) })
         if ($paradas.Count -eq 0) { return $correcoes }
         if (-not $Silencioso) { Log-Message "INFO" "Impressoras: $($paradas.Count) impressora(s) LPR parada(s) com o MAC do PC guardado; procurando o PC pelo MAC" }
@@ -18174,10 +18184,20 @@ function Invoke-CorrecaoLprAuto {
         # O MAC e guardado enquanto a porta funciona: e por ele que o PC e achado quando o IP mudar
         $macs = Get-LprMacs
         $tabela = @(ConvertFrom-TabelaArp -Linhas (arp -a))
+        # Porta sem MAC (o PC estava desligado): guarda assim que o PC ligar e responder. Loga uma vez so: nas
+        # rodadas seguintes o MAC ja esta guardado e igual, e nada e gravado nem logado
         foreach ($p in @($portas | Where-Object { $noAr -contains $_.Servidor })) {
             $macVisto = @($tabela | Where-Object { $_.IP -eq $p.Servidor } | ForEach-Object { $_.Mac })
-            if ($macVisto.Count -gt 0 -and $macVisto[0] -ne "$($macs[$p.Porta])") {
-                Save-LprMac -Porta $p.Porta -Mac $macVisto[0]
+            $macAntes = "$($macs[$p.Porta])"
+            if ($macVisto.Count -gt 0 -and $macVisto[0] -ne $macAntes) {
+                try { Save-LprMac -Porta $p.Porta -Mac $macVisto[0] }
+                catch {
+                    Log-Message "ERRO" "LPR: não consegui guardar o MAC da porta $($p.Porta) - $($_.Exception.Message)"
+                    continue
+                }
+                $macs[$p.Porta] = $macVisto[0]
+                if ($macAntes -eq "") { Log-Message "SUCESSO" "LPR: MAC do PC da porta $($p.Porta) (IP $($p.Servidor)) guardado: $($macVisto[0])" }
+                else { Log-Message "INFO" "LPR: MAC do PC da porta $($p.Porta) (IP $($p.Servidor)) mudou: $macAntes -> $($macVisto[0])" }
             }
         }
         $paradas = @($portas | Where-Object { $noAr -notcontains $_.Servidor })
@@ -18556,7 +18576,7 @@ function Show-PortasLpr {
                     Log-Message "INFO" "LPR: portas LPR pela porta TCP/IP padrão do Windows: $(($portasTcpLidas | ForEach-Object { "$($_.Porta) (IP $($_.Servidor))" }) -join ', ')"
                     $portasLidas = @($portasLidas) + @($portasTcpLidas)
                 }
-                $macsGuardados = Get-LprMacs
+                $macsGuardados = Get-LprMacs -ComTarefa
                 $servidores = @($portasLidas | ForEach-Object { $_.Servidor } | Where-Object { "$_" -ne "" } | Select-Object -Unique)
                 $noArLista = @()
                 if ($servidores.Count -gt 0) { $noArLista = @(Test-PortaVarios -Ips $servidores -Porta $portaLpd -TimeoutMs 1200) }
@@ -19811,7 +19831,7 @@ function Show-PrinterManager {
                 $macsGuardadosLpr = @{}
                 $tabelaArpLpr = @()
                 try {
-                    $macsGuardadosLpr = Get-LprMacs
+                    $macsGuardadosLpr = Get-LprMacs -ComTarefa
                     if ($macsGuardadosLpr.Count -gt 0) {
                         # O cache ARP do Windows "esquece" um IP depois de um tempo sem tráfego com ele; sem isso,
                         # a porta podia continuar azul (sem aviso) só porque ninguém tinha "falado" com aquele PC
@@ -23692,7 +23712,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v5.99"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.00"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -24867,7 +24887,7 @@ $bRam.Add_Click({ Show-LiberarMemoria })
 [void]$tbl.Controls.Add($bRam)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v5.99 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.00 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -24880,7 +24900,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v5.99"
+Log-Message "LOG" "NOVO NA v6.00"
+Log-Message "SUCESSO" "  LPR: impressora sem MAC guardado (PC desligado) tem o MAC guardado sozinho quando o PC liga, com uma linha só no log; a janela LPR mostra esse MAC"
 Log-Message "SUCESSO" "  Movimentação aberta: pagamentos de entregas abertas são consultados na tabela EntregasCaixa"
 Log-Message "SUCESSO" "  Movimentação aberta: inclui balcão pendente sem registro na StatusMesa quando não há vínculo com pedido nem evidência de fechamento"
 Log-Message "SUCESSO" "  Movimentação aberta: entrega sem endereço aparece em destaque como RETIRADA BALCÃO"
