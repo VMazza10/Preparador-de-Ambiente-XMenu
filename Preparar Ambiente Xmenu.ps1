@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.04
+# PREPARADOR XMENU v6.05
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -16583,7 +16583,6 @@ function Get-CatalogoDrivers {
     $colorGertec = & $rgb 150 100 20; $colorDiebold = & $rgb 45 70 130; $colorPerto = & $rgb 90 45 60
     $secao = "GERTEC / DIEBOLD / DIMEP / PERTO"; $corSecao = & $rgb 255 200 90
     & $baixar "  [DRIVER] Gertec G250  (v1.0)" "$baseUrl/Gertec/Gertec_G250_Driver_v1.0.exe" "Gertec_G250_Driver_v1.0.exe" $colorGertec
-    & $baixar "  [UTILITÁRIO] Gertec G250 / G250W Utility  (v1.1.1.0 oficial - ZIP, ~76 MB)" "https://www.gertec.com.br/wp-content/uploads/2026/06/Instalador_G250_Utility_1.1.1.0.zip" "Gertec_G250_Utility_1.1.1.0.zip" $colorGertec
     & $baixar "  [DRIVER] Diebold Mecaf / Perfecta  (v1.34 drv 1.9)" "$baseUrl/Diebold/Diebold_Printers_v1.34_drv_1.9.exe" "Diebold_Printers_v1.34_drv_1.9.exe" $colorDiebold
     & $baixar "  [DRIVER] Diebold IM113ID  (v1.2.0.10 x64)" "$baseUrl/Diebold/Diebold_IM113ID_v1.2.0.10_x64.exe" "Diebold_IM113ID_v1.2.0.10_x64.exe" $colorDiebold
     & $baixar "  [DRIVER] Dimep D-PRINT DUAL  (pacote oficial Dimep, com VirtualCOM - ZIP, ~52 MB)" "https://www.dimep.com.br/wp-content/uploads/2025/12/D_PrintDual_Windows.zip" "Dimep_D-PRINT_DUAL_Windows.zip" $colorPerto
@@ -24369,7 +24368,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.04"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.05"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -25297,7 +25296,7 @@ Add-Btn "Balança Teste" "" "https://github.com/VMazza10/Preparador-de-Ambiente-
 # a pagina de aviso de virus em HTML em vez do arquivo.
 Add-Btn "Driver Balança Serial PCI (ZIP)" "" "https://drive.usercontent.google.com/download?id=1P2CH59rEporytibv32tMRsdX6uXby2p3&export=download&confirm=t" "Driver_Multi_Serial_PCI.zip" -Help "Driver da placa multi serial PCI usada para ligar a balança na porta serial. Baixa do Google Drive (120 MB) e extrai a pasta automaticamente."
 # Instalador oficial da Gertec (assinado por GERTEC BRASIL LTDA), o mais novo do Download Center para os PIN Pads de mesa
-Add-Btn "Driver PIN Pad Gertec (3.0.0.4)" "" "https://www.gertec.com.br/wp-content/uploads/2025/01/Gertec-Full-Installer_3.0.0.4.zip" "Gertec_PinPad_Driver_3.0.0.4.zip" -Help "Driver oficial da Gertec (Full Installer 3.0.0.4) para os PIN Pads PPC910, PPC920, PPC930, PPC940, PPC950 e PPC960. Baixa do site da Gertec (1 MB), extrai e abre a pasta: é só rodar o Gertec-Full-Installer. Os PIN Pads móveis MP5 e MP15 usam outro instalador (2.2.2.0, no site da Gertec)."
+Add-Btn "Driver PIN Pad Gertec (3.0.0.4)" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/Gertec-Full-Installer_3.0.0.4.zip" "Gertec_PinPad_Driver_3.0.0.4.zip" -Help "Driver oficial da Gertec (Full Installer 3.0.0.4) para os PIN Pads PPC910, PPC920, PPC930, PPC940, PPC950 e PPC960. Baixa a cópia do instalador oficial (assinado digitalmente por GERTEC BRASIL LTDA) guardada no GitHub do Preparador, porque o site antigo da Gertec saiu do ar (1 MB), extrai e abre a pasta: é só rodar o Gertec-Full-Installer. Os PIN Pads móveis MP5 e MP15 usam outro instalador (2.2.2.0)."
 # Cor propria: nao e instalador, e material para enviar ao cliente
 Add-Btn "Vídeos Tutoriais" "" "VIDEOS-TUTORIAIS" "" -Color ([System.Drawing.Color]::FromArgb(62, 56, 130)) -Help "Mostra os vídeos passo a passo para enviar ao cliente. Escolha um: ele é baixado e a pasta abre com o vídeo selecionado."
 
@@ -25557,7 +25556,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.04 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.05 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25570,7 +25569,9 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.04"
+Log-Message "LOG" "NOVO NA v6.05"
+Log-Message "SUCESSO" "  Externos: o botão Driver PIN Pad Gertec (3.0.0.4) voltou a baixar (o site antigo da Gertec saiu do ar); agora vem de uma cópia do instalador oficial, assinado pela Gertec, guardada no GitHub do Preparador"
+Log-Message "SUCESSO" "  Drivers: saiu o Gertec G250 / G250W Utility 1.1.1.0, que não existe mais para download (o driver da G250 continua)"
 Log-Message "SUCESSO" "  QR CODE em todos os links de download: instalador, executável e APK dos apps 5.x, ZIP do NetPDV e do Link XMenu (lista e versão manual) e Concentrador do site da NetControll; link do repositório interno nunca vira QR"
 Log-Message "SUCESSO" "  Programas NetControll: apps na 5.4.0.0 e na 5.0.0.18 (NetPDV, Totem, Totem Pesável, Cardápio Tablet e KDS); as outras 5.0 saíram da lista"
 Log-Message "SUCESSO" "  Programas NetControll: novo botão Painel de Chamada e Entregadores (5.x), com instalador, executável e APK da 5.4.0.0"
