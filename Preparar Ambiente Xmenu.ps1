@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.03
+# PREPARADOR XMENU v6.04
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -23264,7 +23264,8 @@ function Get-ArquivosApp50 {
 }
 
 function Show-QrCodeLink {
-    # QR code do link (APK dos apps 5.x): o celular ou tablet le na tela e baixa direto, sem cabo nem pendrive.
+    # QR code de um link de download (APK, exe, instalador ou ZIP): o celular ou tablet le na tela e baixa direto,
+    # ou a imagem vai para o cliente (ex.: ZIP do NetPDV para Windows), sem cabo nem pendrive.
     # Usa o mesmo gerador do espelho fiscal (Initialize-QrCodigo). A imagem pode ser copiada para mandar ao cliente.
     param([string]$Url, [string]$Descricao)
     try {
@@ -23301,7 +23302,7 @@ function Show-QrCodeLink {
     [void]$fQr.Controls.Add($picQr)
     $yQr = 15 + $ladoQr + 10
     $lblQr = New-Object System.Windows.Forms.Label
-    $lblQr.Text = "Aponte a câmera do celular ou tablet para baixar:`r`n$Descricao"
+    $lblQr.Text = "Aponte a câmera do celular ou tablet para baixar (ou copie a imagem):`r`n$Descricao"
     $lblQr.Location = New-Object System.Drawing.Point(20, $yQr); $lblQr.AutoSize = $true
     $lblQr.Font = New-Object System.Drawing.Font("Segoe UI", 9)
     [void]$fQr.Controls.Add($lblQr)
@@ -23349,7 +23350,7 @@ function Get-NomeArqApp50 {
 
 function Add-PaginaApp50 {
     # Pagina de um app 5.x dentro do seletor (aba, ou painel quando o botao so tem um app 5.x): lista dos 3 arquivos
-    # de cada versao (5.4.0.0 e 5.0.0.18), copiar link, baixar, QR CODE (so APK) e a versao manual, digitada inteira
+    # de cada versao (5.4.0.0 e 5.0.0.18), copiar link, baixar, QR CODE e a versao manual, digitada inteira
     # (ex.: 5.4.1.0 para o NetPDV 5.4.X.0). O estado fica no Tag do container e os cliques so leem dali: a mesma
     # janela pode ter duas paginas (Totem e Pesavel) sem uma pegar a lista da outra.
     # O instalador e o exe abrem sozinhos depois de baixar; o apk (Android) so baixa e abre a pasta.
@@ -23401,14 +23402,10 @@ function Add-PaginaApp50 {
         param($Estado)
         [System.Windows.Forms.MessageBox]::Show("Digite a versão inteira, com os 4 números (Ex: $($Estado.App.Versao), 5.4.1.0 ou 5.0.0.18)", "Erro", "OK", "Warning") | Out-Null
     }
-    # QR code so para APK: o tipo vem da lista de cima
+    # QR code do arquivo escolhido na lista de cima (instalador, exe ou apk)
     $Script:QrApp50 = {
         param($Estado, [string]$Versao)
         $sel = $Estado.Arquivos[$Estado.Lista.SelectedIndex]
-        if ($sel.Arquivo -notlike '*.apk') {
-            [System.Windows.Forms.MessageBox]::Show("O QR code é para o APK (Android): escolha o .apk na lista de cima.", "QR code", "OK", "Information") | Out-Null
-            return
-        }
         Show-QrCodeLink (Get-UrlApp50 $Estado.App $Versao $sel.Arquivo) "$($Estado.App.Nome) $($sel.Arquivo) v$Versao"
     }
     # Escolha que volta para o Open-Selector pelo Tag da janela
@@ -23436,23 +23433,17 @@ function Add-PaginaApp50 {
             & $Script:EscolheApp50 $this $sel.Versao $sel $sel.Name
         })
     [void]$Pai.Controls.Add($btn50)
-    # QR CODE do APK escolhido na lista (para baixar pelo celular/tablet); com outro tipo escolhido fica apagado
+    # QR CODE do arquivo escolhido na lista (para baixar pelo celular/tablet ou mandar a imagem ao cliente)
     $btnQr50 = New-Object System.Windows.Forms.Button
     $btnQr50.Text = "QR CODE"; $btnQr50.Location = '276,80'; $btnQr50.Size = '84,35'
     $btnQr50.BackColor = [System.Drawing.Color]::FromArgb(45, 45, 52); $btnQr50.ForeColor = 'White'; $btnQr50.FlatStyle = 'Flat'
     $btnQr50.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
     $btnQr50.Cursor = 'Hand'
-    $btnQr50.Enabled = ($arquivos[0].Arquivo -like '*.apk')
     $btnQr50.Add_Click({
             $st = $this.Parent.Tag
             & $Script:QrApp50 $st $st.Arquivos[$st.Lista.SelectedIndex].Versao
         })
     [void]$Pai.Controls.Add($btnQr50)
-    $cb50.Add_SelectedIndexChanged({
-            $st = $this.Parent.Tag
-            if ($null -eq $st -or $this.SelectedIndex -lt 0) { return }
-            $st.BotaoQr.Enabled = ($st.Arquivos[$this.SelectedIndex].Arquivo -like '*.apk')
-        })
 
     $sep50 = New-Object System.Windows.Forms.Label; $sep50.Text = "__________________________________________________"
     $sep50.Location = '20,125'; $sep50.AutoSize = $true; $sep50.ForeColor = 'Gray'
@@ -23473,7 +23464,7 @@ function Add-PaginaApp50 {
             & $Script:EscolheApp50 $this $verManual $sel "$($sel.Arquivo) v$verManual"
         })
     [void]$Pai.Controls.Add($btnMan50)
-    # QR code do APK na versao digitada
+    # QR code do arquivo da lista na versao digitada
     $btnManQr50 = & $novoBotaoLink '247,181'
     $btnManQr50.Text = "QR"; $btnManQr50.Size = '38,24'
     $btnManQr50.Add_Click({
@@ -23500,11 +23491,11 @@ function Add-PaginaApp50 {
     $sep502.Location = '20,232'; $sep502.AutoSize = $true; $sep502.ForeColor = 'Gray'
     [void]$Pai.Controls.Add($sep502)
     $lblDest50 = New-Object System.Windows.Forms.Label
-    $lblDest50.Text = "Instalador e executável abrem sozinhos; o APK só baixa e abre a pasta.`r`nQR CODE (só APK): o celular ou tablet lê e baixa direto."
+    $lblDest50.Text = "Instalador e executável abrem sozinhos; o APK só baixa e abre a pasta.`r`nQR CODE: o celular ou tablet lê e baixa direto (ou mande a imagem)."
     $lblDest50.Location = '20,256'; $lblDest50.AutoSize = $true; $lblDest50.ForeColor = [System.Drawing.Color]::Gray; $lblDest50.Font = New-Object System.Drawing.Font("Segoe UI", 8)
     [void]$Pai.Controls.Add($lblDest50)
 
-    $Pai.Tag = @{ App = $App; Arquivos = $arquivos; Lista = $cb50; Manual = $txtMan50; BotaoQr = $btnQr50 }
+    $Pai.Tag = @{ App = $App; Arquivos = $arquivos; Lista = $cb50; Manual = $txtMan50 }
 }
 
 function Open-Selector {
@@ -23551,8 +23542,13 @@ function Open-Selector {
     if ($cb.Items.Count -gt 0) { $cb.SelectedIndex = 0 }
     [void]$fSel.Controls.Add($cb)
 
+    # QR CODE da versao escolhida (ex.: ZIP do NetPDV para mandar ao cliente). So aparece se a lista tem link do
+    # site da NetControll; link do repositorio interno (GitHub) nunca vira QR, igual ao copiar link.
+    $Script:EhLinkInterno = { param([string]$U) return ($U -match '(?i)github\.com|githubusercontent\.com') }
+    $temQrZip = (@($versions | Where-Object { -not (& $Script:EhLinkInterno "$($_.Url)") }).Count -gt 0)
+
     $btn = New-Object System.Windows.Forms.Button
-    $btn.Text = "BAIXAR SELECIONADO"; $btn.Location = '20,80'; $btn.Size = '340,35'
+    $btn.Text = "BAIXAR SELECIONADO"; $btn.Location = '20,80'; $btn.Size = $(if ($temQrZip) { '250,35' } else { '340,35' })
     $btn.BackColor = [System.Drawing.Color]::FromArgb(14, 88, 62); $btn.ForeColor = 'White'; $btn.FlatStyle = 'Flat'
     $btn.Add_Click({
             $selected = $versions[$cb.SelectedIndex]
@@ -23562,6 +23558,28 @@ function Open-Selector {
             $fSel.Close()
         })
     [void]$fSel.Controls.Add($btn)
+
+    if ($temQrZip) {
+        $btnQrZip = New-Object System.Windows.Forms.Button
+        $btnQrZip.Text = "QR CODE"; $btnQrZip.Location = '276,80'; $btnQrZip.Size = '84,35'
+        $btnQrZip.BackColor = [System.Drawing.Color]::FromArgb(45, 45, 52); $btnQrZip.ForeColor = 'White'; $btnQrZip.FlatStyle = 'Flat'
+        $btnQrZip.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
+        $btnQrZip.Cursor = 'Hand'
+        $btnQrZip.Enabled = ($cb.SelectedIndex -ge 0 -and -not (& $Script:EhLinkInterno "$($versions[$cb.SelectedIndex].Url)"))
+        $btnQrZip.Add_Click({
+                $sel = $versions[$cb.SelectedIndex]
+                if (& $Script:EhLinkInterno "$($sel.Url)") {
+                    [System.Windows.Forms.MessageBox]::Show("Esta versão fica no repositório interno do preparador, e esse link não pode ser repassado.`r`n`r`nBaixe aqui e mande o arquivo.", "QR code", "OK", "Information") | Out-Null
+                    return
+                }
+                Show-QrCodeLink "$($sel.Url)" "$($sel.Name)"
+            })
+        [void]$fSel.Controls.Add($btnQrZip)
+        # Versao do repositorio interno escolhida: o QR CODE fica apagado
+        $cb.Add_SelectedIndexChanged({
+                if ($cb.SelectedIndex -ge 0) { $btnQrZip.Enabled = -not (& $Script:EhLinkInterno "$($versions[$cb.SelectedIndex].Url)") }
+            })
+    }
 
     if ($null -ne $btnLink) {
         $btnLink.Add_Click({
@@ -23598,10 +23616,10 @@ function Open-Selector {
         [void]$fSel.Controls.Add($lblMan)
 
         $lblPre = New-Object System.Windows.Forms.Label; $lblPre.Location = '20,183'; $lblPre.AutoSize = $true; $lblPre.Font = New-Object System.Drawing.Font("Consolas", 12)
-        $lblPos = New-Object System.Windows.Forms.Label; $lblPos.Location = '130,183'; $lblPos.AutoSize = $true; $lblPos.Font = New-Object System.Drawing.Font("Consolas", 12)
+        $lblPos = New-Object System.Windows.Forms.Label; $lblPos.Location = '113,183'; $lblPos.AutoSize = $true; $lblPos.Font = New-Object System.Drawing.Font("Consolas", 12)
         
         $txtMan = New-Object System.Windows.Forms.TextBox
-        $txtMan.Location = '65,180'; $txtMan.Width = 60; $txtMan.Font = New-Object System.Drawing.Font("Consolas", 10)
+        $txtMan.Location = '65,180'; $txtMan.Width = 45; $txtMan.Font = New-Object System.Drawing.Font("Consolas", 10)
         $txtMan.TextAlign = 'Center'
 
         if ($Type -eq "PDV") {
@@ -23614,7 +23632,7 @@ function Open-Selector {
         [void]$fSel.Controls.Add($lblPre); [void]$fSel.Controls.Add($txtMan); [void]$fSel.Controls.Add($lblPos)
 
         $btnMan = New-Object System.Windows.Forms.Button
-        $btnMan.Text = "BAIXAR MANUAL"; $btnMan.Location = '162,178'; $btnMan.Size = '123,30'; $btnMan.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
+        $btnMan.Text = "BAIXAR MANUAL"; $btnMan.Location = '138,178'; $btnMan.Size = '104,30'; $btnMan.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
         $btnMan.BackColor = [System.Drawing.Color]::FromArgb(46, 204, 113); $btnMan.ForeColor = 'White'; $btnMan.FlatStyle = 'Flat'
         
         $btnMan.Add_Click({
@@ -23657,6 +23675,23 @@ function Open-Selector {
                 else { [System.Windows.Forms.MessageBox]::Show("Digite apenas o numero da versao (Ex: 62 ou 16)", "Erro", "OK", "Warning") | Out-Null }
             })
         [void]$fSel.Controls.Add($btnManLink)
+        # QR code da versao digitada (mesmo link do copiar link ao lado)
+        $btnManQr = New-Object System.Windows.Forms.Button
+        $btnManQr.Text = "QR"; $btnManQr.Location = '247,181'; $btnManQr.Size = '38,24'
+        $btnManQr.FlatStyle = 'Flat'; $btnManQr.FlatAppearance.BorderSize = 1
+        $btnManQr.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(70, 70, 80)
+        $btnManQr.BackColor = [System.Drawing.Color]::FromArgb(45, 45, 52); $btnManQr.ForeColor = [System.Drawing.Color]::FromArgb(190, 190, 195)
+        $btnManQr.Font = New-Object System.Drawing.Font("Segoe UI", 7.5)
+        $btnManQr.Cursor = 'Hand'
+        $btnManQr.Add_Click({
+                $v = $txtMan.Text.Trim()
+                if ($v -match '^\d+$') {
+                    if ($Type -eq "PDV") { Show-QrCodeLink "https://netcontroll.com.br/util/instaladores/netpdv/1.3/$v/0/NetPDV.zip" "NetPDV 1.3.$v.0 (ZIP)" }
+                    else { Show-QrCodeLink "http://netcontroll.com.br/util/instaladores/LinkXMenu/10/$v/LinkXMenu.zip" "Link XMenu 10.$v (ZIP)" }
+                }
+                else { [System.Windows.Forms.MessageBox]::Show("Digite apenas o numero da versao (Ex: 62 ou 16)", "Erro", "OK", "Warning") | Out-Null }
+            })
+        [void]$fSel.Controls.Add($btnManQr)
         # Separador e Checkbox de deploy
         $sep2 = New-Object System.Windows.Forms.Label; $sep2.Text = "__________________________________________________"
         $sep2.Location = '20,218'; $sep2.AutoSize = $true; $sep2.ForeColor = 'Gray'
@@ -24333,7 +24368,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.03"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.04"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -25205,17 +25240,17 @@ Add-Btn "TOTVS: desativar ou desinstalar" "" "TOTVS" "" -Color ([System.Drawing.
 
 Add-Title "PROGRAMAS NETCONTROLL"
 Add-Btn "Concentrador (Instalador)" "" "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe" "Concentrador.exe" -Color $colorBlue -Help "Instalador automático do Concentrador XMenu."
-Add-Btn "Concentrador (ZIP)" "" "" "" $true "Concentrador" -Help "Permite escolher uma versão específica do Concentrador em arquivo ZIP. Na 5.4.0.0, 5.0.0.18 e 1.3.68.0 o AjustesInstalacao.exe baixa junto e vai para a pasta extraída."
+Add-Btn "Concentrador (ZIP)" "" "" "" $true "Concentrador" -Help "Permite escolher uma versão específica do Concentrador em arquivo ZIP. Na 5.4.0.0, 5.0.0.18 e 1.3.68.0 o AjustesInstalacao.exe baixa junto e vai para a pasta extraída. QR CODE só nas versões do site da NetControll (5.4.0.0, 5.0.0.18 e 1.3.68.0)."
 Add-Btn "NetPDV (Instalador)" "" "https://netcontroll.com.br/util/instaladores/netpdv/1.3/55/0/NetPDV.exe" "NetPDV.exe" -Color $colorBlue -Help "Instalador padrão do NetPDV"
-Add-Btn "NetPDV (ZIP)" "" "" "" $true "PDV" -Help "Menu para baixar versões específicas ou manuais do NetPDV. Na aba Versão 5.x: instalador, executável e APK da 5.4.0.0 e da 5.0.0.18, versão manual digitada inteira (ex.: 5.4.1.0) e QR CODE do APK."
+Add-Btn "NetPDV (ZIP)" "" "" "" $true "PDV" -Help "Menu para baixar versões específicas ou manuais do NetPDV, com QR CODE do ZIP para mandar ao cliente. Na aba Versão 5.x: instalador, executável e APK da 5.4.0.0 e da 5.0.0.18, versão manual digitada inteira (ex.: 5.4.1.0) e QR CODE."
 Add-Btn "Link XMenu (Instalador)" "" "https://netcontroll.com.br/util/instaladores/LinkXMenu/10/11/LinkXMenu.exe" "LinkXMenu.exe" -Color $colorBlue -Help "Instalador do Link XMenu"
-Add-Btn "Link XMenu (ZIP)" "" "" "" $true "LinkXMenu" -Help "Menu para baixar versões específicas do Link XMenu."
+Add-Btn "Link XMenu (ZIP)" "" "" "" $true "LinkXMenu" -Help "Menu para baixar versões específicas do Link XMenu, com QR CODE do ZIP para mandar ao cliente."
 Add-Btn "XBot" "" "https://aws.netcontroll.com.br/XBotClient/setup.exe" "XBotSetup.exe" -Color $colorBlue -Help "Instalador do bot de auto-atendimento"
 Add-Btn "XTag Client 2.0" "" "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe" "XTagSetup.exe" -Color $colorBlue -Help "Instalador Xtag"
-Add-Btn "Cardápio Tablet (ZIP)" "" "" "" $true "Tablet" -Help "Versões compactadas para Cardápio Digital em Tablets. Na aba Versão 5.x: instalador, executável e APK do Cardápio Tablet 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE do APK."
-Add-Btn "Totem Auto-Atendimento (ZIP)" "" "" "" $true "Totem" -Help "Versões compactadas para o sistema de Totem (Auto-atendimento). Nas abas Totem 5.x e Pesável 5.x (Totem Pesável, com balança): instalador, executável e APK da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE do APK."
-Add-Btn "KDS Monitor (5.x)" "" "" "" $true "KDS" -Help "KDS Monitor 5.x (monitor da cozinha): instalador, executável ou APK (Android) da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE do APK. O instalador e o executável abrem sozinhos; o APK só baixa e abre a pasta."
-Add-Btn "Painel de Chamada e Entregadores (5.x)" "" "" "" $true "Paineis" -Help "Painel de Chamada e Painel Entregadores 5.4.0.0 (uma aba cada): instalador, executável ou APK (Android), com copiar link, versão manual e QR CODE do APK."
+Add-Btn "Cardápio Tablet (ZIP)" "" "" "" $true "Tablet" -Help "Versões compactadas para Cardápio Digital em Tablets. Na aba Versão 5.x: instalador, executável e APK do Cardápio Tablet 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE."
+Add-Btn "Totem Auto-Atendimento (ZIP)" "" "" "" $true "Totem" -Help "Versões compactadas para o sistema de Totem (Auto-atendimento). Nas abas Totem 5.x e Pesável 5.x (Totem Pesável, com balança): instalador, executável e APK da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE."
+Add-Btn "KDS Monitor (5.x)" "" "" "" $true "KDS" -Help "KDS Monitor 5.x (monitor da cozinha): instalador, executável ou APK (Android) da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE. O instalador e o executável abrem sozinhos; o APK só baixa e abre a pasta."
+Add-Btn "Painel de Chamada e Entregadores (5.x)" "" "" "" $true "Paineis" -Help "Painel de Chamada e Painel Entregadores 5.4.0.0 (uma aba cada): instalador, executável ou APK (Android), com copiar link, versão manual e QR CODE."
 
 Add-Title "EXTERNOS"
 
@@ -25521,7 +25556,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.03 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.04 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25534,7 +25569,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.03"
+Log-Message "LOG" "NOVO NA v6.04"
+Log-Message "SUCESSO" "  QR CODE em todos os links de download: instalador, executável e APK dos apps 5.x, ZIP do NetPDV e do Link XMenu (lista e versão manual) e Concentrador do site da NetControll; link do repositório interno nunca vira QR"
 Log-Message "SUCESSO" "  Programas NetControll: apps na 5.4.0.0 e na 5.0.0.18 (NetPDV, Totem, Totem Pesável, Cardápio Tablet e KDS); as outras 5.0 saíram da lista"
 Log-Message "SUCESSO" "  Programas NetControll: novo botão Painel de Chamada e Entregadores (5.x), com instalador, executável e APK da 5.4.0.0"
 Log-Message "SUCESSO" "  Programas NetControll: versão manual dos apps 5.x digitada inteira (ex.: 5.4.1.0 para o NetPDV 5.4.X.0)"
