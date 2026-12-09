@@ -1,6 +1,6 @@
 ﻿# =============================================================================
 # PREPARADOR XMENU - VERSAO REVENDA
-# Baseado na v6.06
+# Baseado na v6.07
 # Alteracoes Revenda:
 #   - Wallpaper: um dos 3 fundos de revenda (Fundos/revenda-1..3.jpg), sorteado a cada preparo
 #   - Removido: Atalhos de Suporte e Pasta Netcontroll
@@ -7528,6 +7528,135 @@ function Get-BackupErroTexto {
     return $texto
 }
 
+function Get-SqlAcessoBanco {
+    # Modo de acesso do banco (MULTI_USER, SINGLE_USER ou RESTRICTED_USER) e quem esta conectado nele.
+    # Usa sys.sysprocesses + sys.dm_tran_locks porque no SQL 2008 R2 o sys.dm_exec_sessions nao tem database_id.
+    # -Conexao precisa estar aberta (de preferencia no master: banco em usuario unico recusa conexao nele).
+    param($Conexao, [string]$Banco)
+    $res = [pscustomobject]@{ Acesso = ""; Sessoes = @() }
+    $cmdAcesso = $Conexao.CreateCommand()
+    $cmdAcesso.CommandTimeout = 30
+    $cmdAcesso.CommandText = "SELECT user_access_desc FROM sys.databases WHERE name = @b"
+    [void]$cmdAcesso.Parameters.AddWithValue("@b", $Banco)
+    Log-SqlBancoComando "Acesso ao banco" $cmdAcesso.CommandText "banco=$Banco"
+    $valorAcesso = $cmdAcesso.ExecuteScalar()
+    if ($null -ne $valorAcesso -and $valorAcesso -isnot [System.DBNull]) { $res.Acesso = "$valorAcesso" }
+    $cmdSessoes = $Conexao.CreateCommand()
+    $cmdSessoes.CommandTimeout = 30
+    $cmdSessoes.CommandText = @"
+SELECT p.spid, RTRIM(p.loginame) AS login, RTRIM(p.hostname) AS host, RTRIM(p.program_name) AS programa, RTRIM(p.status) AS situacao
+FROM sys.sysprocesses p
+JOIN sys.dm_exec_sessions s ON s.session_id = p.spid AND s.is_user_process = 1
+WHERE p.ecid = 0 AND p.spid <> @@SPID
+  AND (p.dbid = DB_ID(@b)
+       OR p.spid IN (SELECT l.request_session_id FROM sys.dm_tran_locks l
+                     WHERE l.resource_type = 'DATABASE' AND l.resource_database_id = DB_ID(@b)))
+ORDER BY p.spid
+"@
+    [void]$cmdSessoes.Parameters.AddWithValue("@b", $Banco)
+    Log-SqlBancoComando "Acesso ao banco" $cmdSessoes.CommandText "banco=$Banco"
+    $rdSessoes = $cmdSessoes.ExecuteReader()
+    $lista = @()
+    try {
+        while ($rdSessoes.Read()) {
+            $lista += [pscustomobject]@{ Spid = [int]$rdSessoes['spid']; Login = "$($rdSessoes['login'])"; Host = "$($rdSessoes['host'])"; Programa = "$($rdSessoes['programa'])"; Situacao = "$($rdSessoes['situacao'])" }
+        }
+    }
+    finally { $rdSessoes.Close() }
+    $res.Sessoes = $lista
+    return $res
+}
+
+function Get-TextoAcessoBanco {
+    # Nome amigavel do modo de acesso, como aparece no SSMS
+    param([string]$Acesso)
+    switch ($Acesso) {
+        'SINGLE_USER' { return 'USUÁRIO ÚNICO (SINGLE_USER)' }
+        'RESTRICTED_USER' { return 'ACESSO RESTRITO (RESTRICTED_USER)' }
+        'MULTI_USER' { return 'VÁRIOS USUÁRIOS (MULTI_USER)' }
+        default { return "$Acesso" }
+    }
+}
+
+function Format-SessoesBanco {
+    # "sessão 61: sa em SERVIDOR (.Net SqlClient Data Provider)", uma por linha
+    param($Sessoes, [int]$Maximo = 8)
+    $lista = @($Sessoes)
+    if ($lista.Count -eq 0) { return "Ninguém conectado agora." }
+    $linhas = @($lista | Select-Object -First $Maximo | ForEach-Object {
+            $prog = if ("$($_.Programa)".Trim() -ne "") { " ($($_.Programa.Trim()))" } else { "" }
+            $maq = if ("$($_.Host)".Trim() -ne "") { " em $($_.Host.Trim())" } else { "" }
+            "sessão $($_.Spid): $($_.Login)$maq$prog"
+        })
+    if ($lista.Count -gt $Maximo) { $linhas += "... e mais $($lista.Count - $Maximo) sessão(ões)" }
+    return ($linhas -join "`r`n")
+}
+
+function Invoke-LiberarBancoMultiUser {
+    # Volta o banco para MULTI_USER derrubando quem esta nele (menos esta conexao). Tudo num lote so, com
+    # DEADLOCK_PRIORITY HIGH: um ALTER DATABASE ... SET MULTI_USER sozinho da deadlock (Msg 1205/5069) quando a
+    # sessao que ocupa o banco esta no meio de algo. Mesmo roteiro que resolveu no cliente:
+    # SET DEADLOCK_PRIORITY HIGH; KILL <spid>; ALTER DATABASE x SET MULTI_USER WITH ROLLBACK IMMEDIATE
+    # -Conexao aberta no master. Devolve @{ Ok; Acesso; Derrubadas; Mensagem }.
+    param($Conexao, [string]$Banco, [int]$Tentativas = 3)
+    $nomeSql = "[" + $Banco.Replace("]", "]]") + "]"
+    $res = [pscustomobject]@{ Ok = $false; Acesso = ""; Derrubadas = 0; Mensagem = "" }
+    # Solta as conexoes paradas no pool deste proprio Preparador (uma delas pode ser a que ocupa o banco)
+    try { [System.Data.SqlClient.SqlConnection]::ClearAllPools() } catch {}
+    $sqlLiberar = @"
+SET DEADLOCK_PRIORITY HIGH;
+DECLARE @spid int, @kill nvarchar(40), @derrubadas int;
+SET @derrubadas = 0;
+DECLARE cSessoes CURSOR LOCAL FAST_FORWARD FOR
+    SELECT DISTINCT p.spid
+    FROM sys.sysprocesses p
+    JOIN sys.dm_exec_sessions s ON s.session_id = p.spid AND s.is_user_process = 1
+    WHERE p.spid <> @@SPID
+      AND (p.dbid = DB_ID(@b)
+           OR p.spid IN (SELECT l.request_session_id FROM sys.dm_tran_locks l
+                         WHERE l.resource_type = 'DATABASE' AND l.resource_database_id = DB_ID(@b)));
+OPEN cSessoes;
+FETCH NEXT FROM cSessoes INTO @spid;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+    SET @kill = N'KILL ' + CAST(@spid AS nvarchar(10));
+    BEGIN TRY EXEC (@kill); SET @derrubadas = @derrubadas + 1; END TRY BEGIN CATCH END CATCH;
+    FETCH NEXT FROM cSessoes INTO @spid;
+END
+CLOSE cSessoes;
+DEALLOCATE cSessoes;
+ALTER DATABASE $nomeSql SET MULTI_USER WITH ROLLBACK IMMEDIATE;
+SELECT @derrubadas AS derrubadas;
+"@
+    for ($tentativa = 1; $tentativa -le $Tentativas; $tentativa++) {
+        try {
+            $cmdLib = $Conexao.CreateCommand()
+            $cmdLib.CommandTimeout = 120
+            $cmdLib.CommandText = $sqlLiberar
+            [void]$cmdLib.Parameters.AddWithValue("@b", $Banco)
+            Log-SqlBancoComando "Liberar banco" $sqlLiberar "banco=$Banco; tentativa $tentativa de $Tentativas"
+            $valorDerrubadas = $cmdLib.ExecuteScalar()
+            if ($null -ne $valorDerrubadas -and $valorDerrubadas -isnot [System.DBNull]) { $res.Derrubadas += [int]$valorDerrubadas }
+            $res.Mensagem = ""
+            break
+        }
+        catch {
+            $res.Mensagem = "$(Get-TextoErroSql $_.Exception)"
+            Log-Message "AVISO" "Liberar banco: tentativa $tentativa de $Tentativas falhou - $($res.Mensagem)"
+            if ($tentativa -lt $Tentativas) { Start-Sleep -Milliseconds 800 }
+        }
+    }
+    $cmdConf = $Conexao.CreateCommand()
+    $cmdConf.CommandTimeout = 30
+    $cmdConf.CommandText = "SELECT user_access_desc FROM sys.databases WHERE name = @b"
+    [void]$cmdConf.Parameters.AddWithValue("@b", $Banco)
+    $res.Acesso = "$($cmdConf.ExecuteScalar())"
+    $res.Ok = ($res.Acesso -eq "MULTI_USER")
+    if ($res.Ok) { Log-Message "SUCESSO" "Liberar banco: $Banco voltou para MULTI_USER ($($res.Derrubadas) sessão(ões) derrubada(s))" }
+    else { Log-Message "ERRO" "Liberar banco: $Banco continua em $($res.Acesso). $($res.Mensagem)" }
+    return $res
+}
+
 function Get-SqlContasServico {
     # Contas com que o servico do SQL grava no disco: a conta de logon do servico
     # (NETWORK SERVICE, conta de dominio...) e a conta virtual NT SERVICE\MSSQL...,
@@ -10367,6 +10496,65 @@ SELECT
             }
             catch {
                 $erroSeguranca = $_.Exception.Message
+                # "Falha de logon" com a senha certa costuma ser o banco em usuario unico (SINGLE_USER) ocupado por
+                # outra conexao: confere pelo master e, se for isso, mostra a causa e oferece liberar o banco
+                $acessoTroca = $null
+                if ($erroSeguranca -match '(?i)logon|login|abrir o banco|open database') {
+                    $cnAcesso = $null
+                    try {
+                        $cnAcesso = New-Object System.Data.SqlClient.SqlConnection((& $getConn "master" 8))
+                        Wait-SqlTarefa $cnAcesso.OpenAsync()
+                        $infoTroca = Get-SqlAcessoBanco -Conexao $cnAcesso -Banco $atual.Banco
+                        if ($infoTroca.Acesso -in @('SINGLE_USER', 'RESTRICTED_USER')) { $acessoTroca = $infoTroca }
+                    }
+                    catch { & $addLog "Não consegui conferir o modo de acesso do banco: $($_.Exception.Message)" }
+                    finally { if ($cnAcesso) { try { $cnAcesso.Close() } catch {} } }
+                }
+                if ($null -ne $acessoTroca) {
+                    $sessoesTroca = @($acessoTroca.Sessoes)
+                    $textoAcessoTroca = Get-TextoAcessoBanco $acessoTroca.Acesso
+                    & $addLog "BLOQUEADO: o banco $($atual.Banco) está em $($acessoTroca.Acesso) ($($sessoesTroca.Count) conexão(ões) nele). Erro do SQL: $erroSeguranca"
+                    $lblStatus.ForeColor = $Script:UiVermelho
+                    $lblStatus.Text = "Troca bloqueada: o banco $($atual.Banco) está em $textoAcessoTroca."
+                    $liberarAgora = $false
+                    try {
+                        $respTroca = @(Show-AvisoDestaque -Dono $f -Titulo "Troca bloqueada" -Manchete "O BANCO $($atual.Banco.ToUpper()) ESTÁ EM $textoAcessoTroca" `
+                                -Resumo "Por isso o SQL recusou a conexão (falha de logon), mesmo com a senha certa. Nenhum arquivo foi alterado." -Tipo 'aviso' `
+                                -Itens @(
+                                    @{ Tipo = 'alerta'; Titulo = "QUEM ESTÁ CONECTADO NO BANCO ($($sessoesTroca.Count))"; Texto = (Format-SessoesBanco $sessoesTroca) },
+                                    @{ Tipo = 'perigo'; Titulo = 'LIBERAR DERRUBA ESSAS CONEXÕES'; Texto = 'O que estiver sendo gravado nelas agora é desfeito (rollback). O banco volta para vários usuários; os dados não são alterados.' },
+                                    @{ Tipo = 'info'; Titulo = 'ERRO DO SQL SERVER'; Texto = "$erroSeguranca" }
+                                ) -TextoSim "LIBERAR O BANCO AGORA" -TextoNao "AGORA NÃO")
+                        $liberarAgora = ($respTroca.Count -gt 0 -and $respTroca[-1] -eq $true)
+                    }
+                    catch {
+                        $liberarAgora = ([System.Windows.Forms.MessageBox]::Show("O banco $($atual.Banco) está em $textoAcessoTroca, por isso a conexão foi recusada.`r`n`r`nConexões que serão derrubadas:`r`n$(Format-SessoesBanco $sessoesTroca)`r`n`r`nLiberar o banco agora?", "Troca bloqueada", "YesNo", "Warning") -eq [System.Windows.Forms.DialogResult]::Yes)
+                    }
+                    if ($liberarAgora) {
+                        $cnLib = $null
+                        try {
+                            & $addLog "Liberando o banco $($atual.Banco) (derrubando as conexões e voltando para vários usuários)..."
+                            $cnLib = New-Object System.Data.SqlClient.SqlConnection((& $getConn "master" 15))
+                            Wait-SqlTarefa $cnLib.OpenAsync()
+                            $resLibTroca = Invoke-LiberarBancoMultiUser -Conexao $cnLib -Banco $atual.Banco
+                            if ($resLibTroca.Ok) {
+                                & $addLog "Banco liberado: voltou para vários usuários ($($resLibTroca.Derrubadas) conexão(ões) derrubada(s)). Clique em TROCAR de novo."
+                                $lblStatus.ForeColor = $Script:UiVerde
+                                $lblStatus.Text = "Banco $($atual.Banco) liberado (vários usuários). Clique em TROCAR de novo."
+                            }
+                            else {
+                                & $addLog "ERRO: o banco continua em $($resLibTroca.Acesso). $($resLibTroca.Mensagem)"
+                                $lblStatus.Text = "Não consegui liberar o banco: continua em $($resLibTroca.Acesso). Use o Diagnóstico do Banco."
+                            }
+                        }
+                        catch {
+                            & $addLog "ERRO ao liberar o banco: $($_.Exception.Message)"
+                            $lblStatus.Text = "Não consegui liberar o banco: $($_.Exception.Message)"
+                        }
+                        finally { if ($cnLib) { try { $cnLib.Close() } catch {} } }
+                    }
+                    return
+                }
                 $lblStatus.ForeColor = $Script:UiVermelho
                 $lblStatus.Text = "Troca bloqueada: $erroSeguranca"
                 & $addLog "BLOQUEADO: $erroSeguranca"
@@ -12158,18 +12346,21 @@ function Show-SqlDbDiagnostic {
         $txtDiagRel.Font = New-Object System.Drawing.Font("Consolas", 9.5)
         [void]$f.Controls.Add($txtDiagRel)
 
-        $btnDiagRodar = New-ToolButton $f "DIAGNOSTICAR" 20 582 150 34 $Script:UiAzul $null "Executa diagnóstico de leitura no banco selecionado"
+        $btnDiagRodar = New-ToolButton $f "DIAGNOSTICAR" 20 582 128 34 $Script:UiAzul $null "Executa diagnóstico de leitura no banco selecionado"
         $btnDiagRodar.Enabled = $false
-        $btnDiagCheck = New-ToolButton $f "TESTE PROFUNDO" 180 582 190 34 $Script:UiCinza $null "Verifica integridade do banco; use só quando houver suspeita de erro ou corrupção"
+        $btnDiagCheck = New-ToolButton $f "TESTE PROFUNDO" 156 582 140 34 $Script:UiCinza $null "Verifica integridade do banco; use só quando houver suspeita de erro ou corrupção"
         $btnDiagCheck.Enabled = $false
-        $btnDiagCopiar = New-ToolButton $f "COPIAR RELATÓRIO" 380 582 160 34 $Script:UiCinza $null "Copia o relatório do diagnóstico"
-        $btnDiagAtualizar = New-ToolButton $f "ATUALIZAR" 550 582 120 34 $Script:UiCinza $null "Roda o diagnóstico novamente"
-        $btnDiagReparar = New-ToolButton $f "REPARAR BANCO" 680 582 150 34 $Script:UiVermelho $null "Repara o banco (DBCC CHECKDB com REPAIR_ALLOW_DATA_LOSS). Só libera quando o banco está fora do ar (Suspeito, Recuperação Pendente...) ou o TESTE PROFUNDO achou erro. Copia os arquivos do banco antes e pede confirmação."
+        $btnDiagCopiar = New-ToolButton $f "COPIAR RELATÓRIO" 304 582 150 34 $Script:UiCinza $null "Copia o relatório do diagnóstico"
+        $btnDiagAtualizar = New-ToolButton $f "ATUALIZAR" 462 582 100 34 $Script:UiCinza $null "Roda o diagnóstico novamente"
+        $btnDiagLiberar = New-ToolButton $f "LIBERAR BANCO" 570 582 130 34 (Get-UiTom $Script:UiAmarelo -34) $null "Tira o banco de Usuário Único (SINGLE_USER) ou Acesso Restrito e volta para vários usuários. Derruba as conexões que estão ocupando o banco; pede confirmação antes."
+        $btnDiagLiberar.Enabled = $false
+        $Script:DbDiagPrecisaLiberar = $false
+        $btnDiagReparar = New-ToolButton $f "REPARAR BANCO" 708 582 124 34 $Script:UiVermelho $null "Repara o banco (DBCC CHECKDB com REPAIR_ALLOW_DATA_LOSS). Só libera quando o banco está fora do ar (Suspeito, Recuperação Pendente...) ou o TESTE PROFUNDO achou erro. Copia os arquivos do banco antes e pede confirmação."
         $btnDiagReparar.Enabled = $false
         $Script:DbDiagPrecisaReparo = $false
         $btnDiagFechar = New-ToolButton $f "FECHAR" 840 582 120 34 $Script:UiCinza { $f.Close() }
         $btnDiagFechar.Anchor = 'Top,Right'
-        $lblDiagStatus = New-ToolLabel $f "O diagnóstico só lê o banco. O reparo só roda pelo botão REPARAR BANCO, depois de você confirmar." 20 628 9 -Cor $Script:UiSuave -W 940
+        $lblDiagStatus = New-ToolLabel $f "O diagnóstico só lê o banco. LIBERAR BANCO e REPARAR BANCO só rodam pelo botão, depois de você confirmar." 20 628 9 -Cor $Script:UiSuave -W 940
 
         $getConexao = {
             param([string]$Banco = "master", [int]$Timeout = 8)
@@ -12178,7 +12369,7 @@ function Show-SqlDbDiagnostic {
         $setOcupado = {
             param([bool]$Ocupado)
             $Script:DbDiagOcupado = $Ocupado
-            foreach ($ctl in @($btnDiagTestar, $btnDiagRodar, $btnDiagCheck, $btnDiagReparar, $btnDiagCopiar, $btnDiagAtualizar, $cmbDiagBanco, $txtDiagServidor, $cmbDiagUsuario, $txtDiagSenha)) {
+            foreach ($ctl in @($btnDiagTestar, $btnDiagRodar, $btnDiagCheck, $btnDiagLiberar, $btnDiagReparar, $btnDiagCopiar, $btnDiagAtualizar, $cmbDiagBanco, $txtDiagServidor, $cmbDiagUsuario, $txtDiagSenha)) {
                 if ($ctl) { $ctl.Enabled = -not $Ocupado }
             }
             if (-not $Ocupado) {
@@ -12186,6 +12377,7 @@ function Show-SqlDbDiagnostic {
                 $btnDiagRodar.Enabled = $temBanco
                 $btnDiagCheck.Enabled = $temBanco
                 $btnDiagReparar.Enabled = ($temBanco -and $Script:DbDiagPrecisaReparo)
+                $btnDiagLiberar.Enabled = ($temBanco -and $Script:DbDiagPrecisaLiberar)
             }
         }
         $addDiag = {
@@ -12274,6 +12466,7 @@ function Show-SqlDbDiagnostic {
                 $txtDiagRel.Clear()
                 $banco = "$($cmbDiagBanco.Text)"
                 $Script:DbDiagPrecisaReparo = $false
+                $Script:DbDiagPrecisaLiberar = $false
                 $lblDiagStatus.ForeColor = $Script:UiAmarelo
                 $lblDiagStatus.Text = "Diagnosticando $banco..."
                 $cn = New-Object System.Data.SqlClient.SqlConnection((& $getConexao "master" 15))
@@ -12294,6 +12487,24 @@ function Show-SqlDbDiagnostic {
                 finally { $rdInfo.Close() }
                 $linhasRel.Add((& $addDiag "Situação do banco" ($(if ($estado -eq "ONLINE") { "OK" } else { "ERRO" })) ($(if ($estado -eq "ONLINE") { "Online e respondendo" } else { "Estado atual: $estado" })) ($(if ($estado -eq "ONLINE") { "Pode seguir o atendimento." } else { "Use REPARAR BANCO (copia os arquivos antes) ou restaure um backup." }))))
                 $Script:DbDiagPrecisaReparo = ($estado -ne "ONLINE" -and $estado -ne "")
+
+                # Usuario unico / acesso restrito: os programas levam "falha de logon" mesmo com usuario e senha certos
+                try {
+                    $infoAcesso = Get-SqlAcessoBanco -Conexao $cn -Banco $banco
+                    $sessoesAcesso = @($infoAcesso.Sessoes)
+                    if ($infoAcesso.Acesso -eq "MULTI_USER") {
+                        $linhasRel.Add((& $addDiag "Acesso ao banco" "OK" "Vários usuários (normal) | conexões no banco: $($sessoesAcesso.Count)" "Pode seguir o atendimento."))
+                    }
+                    elseif ($infoAcesso.Acesso -ne "") {
+                        $Script:DbDiagPrecisaLiberar = $true
+                        $quem = if ($sessoesAcesso.Count -eq 0) { "ninguém conectado agora" } else { "conectado: " + ((Format-SessoesBanco $sessoesAcesso 3) -replace "`r`n", "; ") }
+                        $stAcesso = if ($infoAcesso.Acesso -eq "SINGLE_USER") { "ERRO" } else { "ATENÇÃO" }
+                        $linhasRel.Add((& $addDiag "Acesso ao banco" $stAcesso "$(Get-TextoAcessoBanco $infoAcesso.Acesso) - $quem" "Os programas não entram (falha de logon). Use LIBERAR BANCO."))
+                    }
+                }
+                catch {
+                    $linhasRel.Add((& $addDiag "Acesso ao banco" "ATENÇÃO" "Não consegui ler o modo de acesso: $($_.Exception.Message)" "Confira no SSMS se o banco está em Usuário Único."))
+                }
 
                 $cmdTam = $cn.CreateCommand()
                 $cmdTam.CommandTimeout = 60
@@ -12387,6 +12598,86 @@ function Show-SqlDbDiagnostic {
             finally {
                 if ($cn) { try { $cn.Close() } catch {} }
                 & $setOcupado $false
+            }
+        }
+
+        # ---- LIBERAR BANCO. Banco em usuario unico (SINGLE_USER) ou acesso restrito: os programas levam
+        # "falha de logon do usuario sa" mesmo com a senha certa. Derruba quem ocupa o banco (menos esta conexao) e volta
+        # para MULTI_USER, tudo num lote so com DEADLOCK_PRIORITY HIGH. Nada roda sem a confirmacao em destaque.
+        $liberar = {
+            if ($Script:DbDiagOcupado -or "$($cmbDiagBanco.Text)" -eq "" -or -not $Script:DbDiagPrecisaLiberar) { return }
+            $banco = "$($cmbDiagBanco.Text)"
+            $cn = $null
+            $liberou = $false
+            & $setOcupado $true
+            try {
+                $lblDiagStatus.ForeColor = $Script:UiAmarelo
+                $lblDiagStatus.Text = "Conferindo quem está conectado em $banco..."
+                $cn = New-Object System.Data.SqlClient.SqlConnection((& $getConexao "master" 15))
+                Wait-SqlTarefa $cn.OpenAsync()
+                $infoAntes = Get-SqlAcessoBanco -Conexao $cn -Banco $banco
+                if ($infoAntes.Acesso -eq "MULTI_USER") {
+                    $Script:DbDiagPrecisaLiberar = $false
+                    $lblDiagStatus.ForeColor = $Script:UiVerde
+                    $lblDiagStatus.Text = "O banco $banco já está em vários usuários. Nada foi alterado."
+                    $liberou = $true
+                    return
+                }
+                $sessoesAntes = @($infoAntes.Sessoes)
+                $confirmou = $false
+                try {
+                    $itensLib = @(
+                        @{ Tipo = 'alerta'; Titulo = "QUEM ESTÁ CONECTADO NO BANCO ($($sessoesAntes.Count))"; Texto = (Format-SessoesBanco $sessoesAntes) },
+                        @{ Tipo = 'perigo'; Titulo = 'ESSAS CONEXÕES SERÃO DERRUBADAS'; Texto = 'O que estiver sendo gravado nelas agora é desfeito (rollback). Se for um programa do sistema (Concentrador, NetPDV...), pode ser preciso abrir de novo.' },
+                        @{ Tipo = 'info'; Titulo = 'O QUE O PREPARADOR VAI FAZER'; Texto = "SET DEADLOCK_PRIORITY HIGH; KILL em cada sessão acima; ALTER DATABASE $(& $sqlName $banco) SET MULTI_USER WITH ROLLBACK IMMEDIATE. Os dados do banco não são alterados." }
+                    )
+                    $respLib = @(Show-AvisoDestaque -Dono $f -Titulo "Liberar banco" -Manchete "VAI LIBERAR O BANCO $($banco.ToUpper())" `
+                            -Resumo "O banco está em $(Get-TextoAcessoBanco $infoAntes.Acesso): só uma conexão entra, e os programas levam falha de logon." -Tipo 'aviso' `
+                            -Destaque @{ Rotulo = 'acesso do banco agora'; Valor = (Get-TextoAcessoBanco $infoAntes.Acesso); Detalhe = "Conexões no banco: $($sessoesAntes.Count)" } `
+                            -Itens $itensLib -TextoSim "SIM, LIBERAR O BANCO" -TextoNao "CANCELAR")
+                    $confirmou = ($respLib.Count -gt 0 -and $respLib[-1] -eq $true)
+                }
+                catch {
+                    Log-Message "ERRO" "Liberar banco: não consegui montar o aviso em destaque ($($_.Exception.Message)); usando a caixa comum."
+                    $confirmou = ([System.Windows.Forms.MessageBox]::Show("O banco $banco está em $(Get-TextoAcessoBanco $infoAntes.Acesso).`r`n`r`nConexões que serão derrubadas:`r`n$(Format-SessoesBanco $sessoesAntes)`r`n`r`nO que estiver sendo gravado nelas é desfeito. Liberar o banco agora?", "Liberar banco", "YesNo", "Warning") -eq [System.Windows.Forms.DialogResult]::Yes)
+                }
+                if (-not $confirmou) {
+                    Log-Message "INFO" "Liberar banco: cancelado pelo usuário. Nada foi alterado."
+                    $lblDiagStatus.ForeColor = $Script:UiSuave
+                    $lblDiagStatus.Text = "Liberação cancelada. Nada foi alterado."
+                    return
+                }
+                $lblDiagStatus.Text = "Liberando $banco (derrubando as conexões e voltando para vários usuários)..."
+                [System.Windows.Forms.Application]::DoEvents()
+                $resLib = Invoke-LiberarBancoMultiUser -Conexao $cn -Banco $banco
+                $txtDiagRel.Text += "`r`n`r`nLIBERAR BANCO $banco - $((Get-Date).ToString('dd/MM/yyyy HH:mm:ss'))`r`nAntes: $($infoAntes.Acesso) | depois: $($resLib.Acesso) | sessões derrubadas: $($resLib.Derrubadas)`r`n$(Format-SessoesBanco $sessoesAntes)"
+                if ($resLib.Ok) {
+                    $liberou = $true
+                    $Script:DbDiagPrecisaLiberar = $false
+                    $lblDiagStatus.ForeColor = $Script:UiVerde
+                    $lblDiagStatus.Text = "Banco $banco liberado: voltou para vários usuários ($($resLib.Derrubadas) conexão(ões) derrubada(s))."
+                }
+                else {
+                    [void](& $addDiag "Liberar banco" "ERRO" "O banco continua em $($resLib.Acesso). $($resLib.Mensagem)" "Feche os programas do sistema nas outras máquinas e tente de novo.")
+                    $lblDiagStatus.ForeColor = $Script:UiVermelho
+                    $lblDiagStatus.Text = "Não consegui liberar o banco: $($resLib.Mensagem)"
+                }
+            }
+            catch {
+                Log-Message "ERRO" "Liberar banco: $($_.Exception.Message)"
+                $lblDiagStatus.ForeColor = $Script:UiVermelho
+                $lblDiagStatus.Text = "Falha ao liberar o banco: $($_.Exception.Message)"
+            }
+            finally {
+                if ($cn) { try { $cn.Close() } catch {} }
+                & $setOcupado $false
+            }
+            # Roda o diagnostico de novo para a lista mostrar o estado atual
+            if ($liberou) {
+                $statusLib = $lblDiagStatus.Text
+                & $diagnosticar
+                $lblDiagStatus.ForeColor = $Script:UiVerde
+                $lblDiagStatus.Text = $statusLib
             }
         }
 
@@ -12636,6 +12927,7 @@ function Show-SqlDbDiagnostic {
         $btnDiagAtualizar.Add_Click($diagnosticar)
         $btnDiagCheck.Add_Click($checkdb)
         $btnDiagReparar.Add_Click($reparar)
+        $btnDiagLiberar.Add_Click($liberar)
         $btnDiagCopiar.Add_Click({
             if ($txtDiagRel.Text.Trim() -eq "") { return }
             try { Set-Clipboard -Value $txtDiagRel.Text -ErrorAction Stop }
@@ -24264,7 +24556,7 @@ $formWidth = if ($screen.Width -lt 1000) { 900 } else { 1000 }
 $formHeight = if ($screen.Height -lt 800) { 700 } else { 800 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.06 - REVENDA"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.07 - REVENDA"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -25450,7 +25742,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.06 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.07 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25463,7 +25755,9 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.06"
+Log-Message "LOG" "NOVO NA v6.07"
+Log-Message "SUCESSO" "  Banco: Diagnóstico mostra quando o banco está em Usuário Único (SINGLE_USER) ou Acesso Restrito e quem está conectado; novo botão LIBERAR BANCO derruba essas conexões e volta para vários usuários (pede confirmação)"
+Log-Message "SUCESSO" "  Trocar Banco: quando a troca é bloqueada por falha de logon e o banco está em Usuário Único, mostra a causa e quem está conectado, com opção de liberar o banco ali mesmo"
 Log-Message "SUCESSO" "  Links úteis: novo Vídeos tutoriais, com a playlist de vídeos no YouTube"
 Log-Message "SUCESSO" "  Externos: o botão Driver PIN Pad Gertec (3.0.0.4) voltou a baixar (o site antigo da Gertec saiu do ar); agora vem de uma cópia do instalador oficial, assinado pela Gertec, guardada no GitHub do Preparador"
 Log-Message "SUCESSO" "  Drivers: saiu o Gertec G250 / G250W Utility 1.1.1.0, que não existe mais para download (o driver da G250 continua)"
