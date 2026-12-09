@@ -16583,7 +16583,6 @@ function Get-CatalogoDrivers {
     $colorGertec = & $rgb 150 100 20; $colorDiebold = & $rgb 45 70 130; $colorPerto = & $rgb 90 45 60
     $secao = "GERTEC / DIEBOLD / DIMEP / PERTO"; $corSecao = & $rgb 255 200 90
     & $baixar "  [DRIVER] Gertec G250  (v1.0)" "$baseUrl/Gertec/Gertec_G250_Driver_v1.0.exe" "Gertec_G250_Driver_v1.0.exe" $colorGertec
-    & $baixar "  [UTILITÁRIO] Gertec G250 / G250W Utility  (v1.1.1.0 oficial - ZIP, ~76 MB)" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/Instalador_G250_Utility_1.1.1.0.zip" "Gertec_G250_Utility_1.1.1.0.zip" $colorGertec
     & $baixar "  [DRIVER] Diebold Mecaf / Perfecta  (v1.34 drv 1.9)" "$baseUrl/Diebold/Diebold_Printers_v1.34_drv_1.9.exe" "Diebold_Printers_v1.34_drv_1.9.exe" $colorDiebold
     & $baixar "  [DRIVER] Diebold IM113ID  (v1.2.0.10 x64)" "$baseUrl/Diebold/Diebold_IM113ID_v1.2.0.10_x64.exe" "Diebold_IM113ID_v1.2.0.10_x64.exe" $colorDiebold
     & $baixar "  [DRIVER] Dimep D-PRINT DUAL  (pacote oficial Dimep, com VirtualCOM - ZIP, ~52 MB)" "https://www.dimep.com.br/wp-content/uploads/2025/12/D_PrintDual_Windows.zip" "Dimep_D-PRINT_DUAL_Windows.zip" $colorPerto
@@ -25262,7 +25261,7 @@ Add-Btn "Balança Teste" "" "https://github.com/VMazza10/Preparador-de-Ambiente-
 # a pagina de aviso de virus em HTML em vez do arquivo.
 Add-Btn "Driver Balança Serial PCI (ZIP)" "" "https://drive.usercontent.google.com/download?id=1P2CH59rEporytibv32tMRsdX6uXby2p3&export=download&confirm=t" "Driver_Multi_Serial_PCI.zip" -Help "Driver da placa multi serial PCI usada para ligar a balança na porta serial. Baixa do Google Drive (120 MB) e extrai a pasta automaticamente."
 # Instalador oficial da Gertec (assinado por GERTEC BRASIL LTDA), o mais novo do Download Center para os PIN Pads de mesa
-Add-Btn "Driver PIN Pad Gertec (3.0.0.4)" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/Gertec-Full-Installer_3.0.0.4.zip" "Gertec_PinPad_Driver_3.0.0.4.zip" -Help "Driver oficial da Gertec (Full Installer 3.0.0.4) para os PIN Pads PPC910, PPC920, PPC930, PPC940, PPC950 e PPC960. Baixa a cópia do instalador oficial guardada no GitHub do Preparador (o site antigo da Gertec saiu do ar), extrai e abre a pasta: é só rodar o Gertec-Full-Installer. Os PIN Pads móveis MP5 e MP15 usam outro instalador (2.2.2.0)."
+Add-Btn "Driver PIN Pad Gertec (2.2.2.0)" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/Gertec-Full-Installer_2.2.2.0.exe" "Gertec-Full-Installer_2.2.2.0.exe" -Help "Driver oficial da Gertec (Full Installer 2.2.2.0, assinado digitalmente por GERTEC BRASIL LTDA) para os PIN Pads Gertec. O site antigo da Gertec saiu do ar e a versão 3.0.0.4 não está disponível em nenhum lugar confiável; esta é uma cópia do instalador oficial guardada no GitHub do Preparador (11 MB). Baixa e abre o instalador."
 # Cor propria: nao e instalador, e material para enviar ao cliente
 Add-Btn "Vídeos Tutoriais" "" "VIDEOS-TUTORIAIS" "" -Color ([System.Drawing.Color]::FromArgb(62, 56, 130)) -Help "Mostra os vídeos passo a passo para enviar ao cliente. Escolha um: ele é baixado e a pasta abre com o vídeo selecionado."
 
