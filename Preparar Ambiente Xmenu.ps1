@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.01
+# PREPARADOR XMENU v6.02
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -21076,6 +21076,84 @@ function Close-NetControllSystem {
 }
 
 # -----------------------------------------------------------------------------
+# XBOT: ERRO "WebView2 creation failed ... 0x8007139F" AO ABRIR
+# O WebView2 do Windows atualizou com o XBot aberto e a pasta de cache dele (EBWebView) ficou presa. Fecha o XBot e o
+# WebView2 (os outros programas que usam o WebView2 abrem de novo sozinhos) e renomeia o cache: o XBot cria um limpo.
+# -----------------------------------------------------------------------------
+function Repair-XBotWebView2 {
+    # Faz o conserto e devolve o que fez: Versoes (do WebView2 rodando antes), Fechados, Caches (pastas renomeadas).
+    # -PastaXBot so muda no teste.
+    param([string]$PastaXBot = "C:\NetControll\XBot")
+    $res = @{ Versoes = @(); Fechados = @(); Caches = @() }
+    # Mais de uma versao rodando = o WebView2 atualizou no meio (a pasta da versao e a do msedgewebview2.exe)
+    $res.Versoes = @(Get-Process -Name "msedgewebview2" -ErrorAction SilentlyContinue | Where-Object { "$($_.Path)" -ne "" } |
+        ForEach-Object { Split-Path (Split-Path $_.Path -Parent) -Leaf } | Sort-Object -Unique)
+    foreach ($p in @(Get-Process -Name "*xbot*", "msedgewebview2" -ErrorAction SilentlyContinue)) {
+        try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; $res.Fechados += $p.ProcessName } catch {}
+    }
+    $res.Fechados = @($res.Fechados | Sort-Object -Unique)
+    Wait-UI 2
+
+    # Cache na pasta do XBot; instalado em outro lugar, procura (sem descer fundo, para nao travar a janela)
+    $achados = @()
+    $padrao = Join-Path $PastaXBot "EBWebView"
+    if (Test-Path -LiteralPath $padrao) { $achados += $padrao }
+    else {
+        $pai = Split-Path $PastaXBot -Parent
+        if ($pai -and (Test-Path -LiteralPath $pai)) {
+            # So o caminho dentro da pasta do NetControll conta: "xbot" acima dela pegaria o cache de outro programa
+            $achados += @(Get-ChildItem -LiteralPath $pai -Directory -Recurse -Depth 3 -Filter "EBWebView" -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName.Substring($pai.Length) -match '(?i)xbot' } | ForEach-Object { $_.FullName })
+        }
+        if ($env:LOCALAPPDATA -and (Test-Path -LiteralPath $env:LOCALAPPDATA)) {
+            foreach ($d in @(Get-ChildItem -LiteralPath $env:LOCALAPPDATA -Directory -Filter "*xbot*" -ErrorAction SilentlyContinue)) {
+                $achados += @(Get-ChildItem -LiteralPath $d.FullName -Directory -Recurse -Depth 2 -Filter "EBWebView" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            }
+        }
+    }
+    $carimbo = Get-Date -Format "yyyyMMdd_HHmmss"
+    foreach ($c in @($achados | Sort-Object -Unique)) {
+        $novoNome = "EBWebView.old_$carimbo"
+        Rename-Item -LiteralPath $c -NewName $novoNome -ErrorAction Stop
+        $res.Caches += Join-Path (Split-Path $c -Parent) $novoNome
+    }
+    return $res
+}
+
+function Show-CorrigirXBot {
+    # Botao Corrigir XBot (erro WebView2): confirma, conserta e diz o que fez
+    param($Button)
+    $titulo = "Corrigir XBot (erro WebView2)"
+    $pergunta = "Para o erro do XBot ao abrir: ""WebView2 creation failed"" (0x8007139F).`r`n`r`n" +
+    "Vou fechar o XBot e o WebView2 (programas que usam o WebView2, como Widgets ou Teams, fecham e abrem de novo sozinhos) " +
+    "e renomear a pasta de cache do XBot (EBWebView). O XBot cria uma limpa ao abrir.`r`n`r`nContinuar?"
+    $resp = [System.Windows.Forms.MessageBox]::Show($pergunta, $titulo, "YesNo", "Question")
+    if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "Corrigir XBot: cancelado"; return }
+    Log-Message "INFO" "Corrigir XBot (erro WebView2): fechando o XBot e o WebView2 e renomeando o cache"
+    try {
+        $res = Repair-XBotWebView2
+        if ($res.Versoes.Count -gt 1) { Log-Message "INFO" "Corrigir XBot: $($res.Versoes.Count) versões do WebView2 rodando ao mesmo tempo ($($res.Versoes -join ', ')): o WebView2 atualizou com o XBot aberto" }
+        elseif ($res.Versoes.Count -eq 1) { Log-Message "INFO" "Corrigir XBot: WebView2 rodando na versão $($res.Versoes[0])" }
+        if ($res.Fechados.Count -gt 0) { Log-Message "INFO" "Corrigir XBot: fechados $($res.Fechados -join ', ')" }
+        else { Log-Message "INFO" "Corrigir XBot: o XBot e o WebView2 já estavam fechados" }
+        if ($res.Caches.Count -gt 0) {
+            foreach ($c in $res.Caches) { Log-Message "SUCESSO" "Corrigir XBot: cache renomeado para $c (pode apagar depois)" }
+            $fim = "Pronto: abra o XBot de novo.`r`n`r`nSe o erro continuar, reinicie o PC.`r`n`r`nA pasta antiga ficou como backup (pode apagar depois):`r`n$($res.Caches -join "`r`n")"
+            [System.Windows.Forms.MessageBox]::Show($fim, $titulo, "OK", "Information") | Out-Null
+        }
+        else {
+            Log-Message "ERRO" "Corrigir XBot: não achei a pasta de cache do XBot (EBWebView) em C:\NetControll\XBot nem em outra pasta do XBot"
+            $fim = "Fechei o XBot e o WebView2, mas não achei a pasta de cache do XBot (EBWebView) em C:\NetControll\XBot.`r`n`r`nAbra o XBot de novo; se o erro continuar, reinicie o PC (resolve na maioria dos casos)."
+            [System.Windows.Forms.MessageBox]::Show($fim, $titulo, "OK", "Warning") | Out-Null
+        }
+    }
+    catch {
+        Log-Message "ERRO" "Corrigir XBot: $($_.Exception.Message)"
+        [System.Windows.Forms.MessageBox]::Show("Não consegui terminar o conserto do XBot:`r`n$($_.Exception.Message)`r`n`r`nReinicie o PC e abra o XBot de novo.", $titulo, "OK", "Error") | Out-Null
+    }
+}
+
+# -----------------------------------------------------------------------------
 # 3.5 DEPLOY COM BACKUP AUTOMATICO (PDV / LinkXMenu)
 # -----------------------------------------------------------------------------
 function Deploy-WithBackup {
@@ -24118,7 +24196,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.01"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.02"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -25156,7 +25234,7 @@ Format-SupportBtn $bMovAberta $colorSql
 $Script:ToolTip.SetToolTip($bMovAberta, "Salva um TXT na Área de Trabalho com os itens em aberto, mesas, pedidos e dados de entrega disponíveis.")
 $bMovAberta.Add_Click({ Show-ExportarMovimentacaoAberta })
 [void]$tbl.Controls.Add($bMovAberta)
-Add-SupportSpacer
+# 6 botoes amarelos fecham a linha sozinhos: espacador aqui deixaria um buraco e empurraria os grupos de baixo
 
 # --- DIAGNÓSTICOS (VERDE) ---
 $bInfo = New-Object System.Windows.Forms.Button; $bInfo.Height = 50; $bInfo.Dock = 'Top'
@@ -25296,8 +25374,16 @@ $Script:ToolTip.SetToolTip($bRam, "Libera a memória RAM sem fechar nenhum progr
 $bRam.Add_Click({ Show-LiberarMemoria })
 [void]$tbl.Controls.Add($bRam)
 
+$bXBot = New-Object System.Windows.Forms.Button; $bXBot.Height = 50; $bXBot.Dock = 'Top'
+$bXBot.Text = "Corrigir XBot (erro WebView2)"; $bXBot.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+$bXBot.Cursor = 'Hand'
+Format-SupportBtn $bXBot $colorGray
+$Script:ToolTip.SetToolTip($bXBot, "Para o erro ""WebView2 creation failed ... 0x8007139F"" ao abrir o XBot (acontece quando o WebView2 do Windows atualiza com o XBot aberto). Fecha o XBot e o WebView2 (programas que usam o WebView2 abrem de novo sozinhos) e renomeia a pasta de cache do XBot (EBWebView) como backup; o XBot cria uma limpa ao abrir. Se o erro continuar, reinicie o PC.")
+$bXBot.Add_Click({ Show-CorrigirXBot $this })
+[void]$tbl.Controls.Add($bXBot)
+
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.01 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.02 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25310,7 +25396,9 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.01"
+Log-Message "LOG" "NOVO NA v6.02"
+Log-Message "SUCESSO" "  Suporte: novo botão Corrigir XBot (erro WebView2), para o erro WebView2 creation failed (0x8007139F) ao abrir o XBot: fecha o XBot e o WebView2 e renomeia a pasta de cache do XBot como backup; o XBot cria uma limpa ao abrir"
+Log-Message "SUCESSO" "  Suporte: a grade dos botões voltou a alinhar por cor (um espaço vazio depois do grupo amarelo empurrava os grupos de baixo)"
 Log-Message "SUCESSO" "  TOTVS: novo botão em Banco de Dados que acha os serviços e programas da TOTVS (Food Service, PDV, DocFiscAll); para e desativa os serviços (com volta pelo REATIVAR) ou desinstala os programas, sem mexer no SQL nem nos bancos"
 Log-Message "SUCESSO" "  LPR: impressora sem MAC guardado (PC desligado) tem o MAC guardado sozinho quando o PC liga, com uma linha só no log; a janela LPR mostra esse MAC"
 Log-Message "SUCESSO" "  Movimentação aberta: pagamentos de entregas abertas são consultados na tabela EntregasCaixa"
