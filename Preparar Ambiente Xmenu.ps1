@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.00
+# PREPARADOR XMENU v6.01
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -22677,6 +22677,412 @@ function Show-DesinstalarSql {
     $f.Dispose()
 }
 
+# -----------------------------------------------------------------------------
+# TOTVS (SISTEMA CONCORRENTE)
+# Cliente que troca o sistema da TOTVS (Food Service, PDV, DocFiscAll/NFC-e) pelo nosso: o sistema dela roda em servicos
+# do Windows que seguram o SQL, as portas e a impressora. Duas saidas:
+#   - Parar e desativar os servicos: tem volta. O tipo de inicializacao de cada um fica guardado num JSON e o REATIVAR
+#     devolve como estava.
+#   - Desinstalar os programas dela pelo desinstalador registrado nos Programas e Recursos (sem volta).
+# Nao mexe no SQL Server nem nos bancos: instancia do SQL, mesmo com TOTVS no nome, e do botao Desinstalar SQL.
+# -----------------------------------------------------------------------------
+$Script:PadraoTotvs = '(?i)totvs|docfiscall'
+$Script:ArquivoServicosTotvs = Join-Path $Script:DownloadFolder "servicos_totvs_desativados.json"
+
+function Test-ServicoDoSql {
+    # Servico do proprio SQL Server (motor, agente, browser, writer, telemetria, Analysis/Reporting/Integration Services)
+    param([string]$Nome, [string]$Exe)
+    if ($Nome -match '(?i)^(MSSQL|SQLAgent|SQLSERVERAGENT|SQLBrowser|SQLWriter|SQLTELEMETRY|MSSQLFDLauncher|MSSQLServerOLAPService|MSOLAP|ReportServer|SQLServerReportingServices|MsDtsServer|SSISTELEMETRY)') { return $true }
+    return ($Exe -match '(?i)\\(sqlservr|sqlagent|sqlbrowser|sqlwriter|sqlceip|fdlauncher|msmdsrv|ReportingServicesService|MsDtsSrvr)\.exe$')
+}
+
+function Get-ExeDoServico {
+    # Caminho do .exe na linha de comando do servico (com ou sem aspas)
+    param([string]$Linha)
+    if ($Linha -match '^\s*"([^"]+)"') { return $Matches[1] }
+    if ($Linha -match '^\s*(.+?\.exe)\b') { return $Matches[1] }
+    return ""
+}
+
+function Get-TotvsInstalado {
+    # Servicos e programas da TOTVS: nome, nome de exibicao, caminho ou fabricante do .exe (a coluna Fabricante do
+    # msconfig) com TOTVS ou DocFiscAll. So le. -Raizes so muda no teste.
+    param([string[]]$Raizes = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'))
+    $servicos = @()
+    foreach ($s in @(Get-CimInstance Win32_Service -ErrorAction SilentlyContinue)) {
+        $exe = Get-ExeDoServico "$($s.PathName)"
+        if (Test-ServicoDoSql "$($s.Name)" $exe) { continue }
+        $fabricante = ""
+        if ($exe -ne "" -and (Test-Path -LiteralPath $exe)) {
+            try { $fabricante = "$((Get-Item -LiteralPath $exe -ErrorAction Stop).VersionInfo.CompanyName)".Trim() } catch {}
+        }
+        if ("$($s.Name)|$($s.DisplayName)|$($s.PathName)|$fabricante" -notmatch $Script:PadraoTotvs) { continue }
+        $inicio = "$($s.StartMode)"
+        if ($inicio -eq 'Auto') {
+            $atraso = Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$($s.Name)" -Name DelayedAutostart -ErrorAction SilentlyContinue
+            if ("$($atraso.DelayedAutostart)" -eq '1') { $inicio = 'AutoAtrasado' }
+        }
+        $servicos += [pscustomobject]@{
+            Nome = "$($s.Name)"; Exibicao = "$($s.DisplayName)"; Fabricante = $fabricante; Exe = $exe
+            Estado = "$($s.State)"; Inicio = $inicio; ProcessId = [int]$s.ProcessId
+        }
+    }
+    $programas = @()
+    foreach ($raiz in $Raizes) {
+        foreach ($k in @(Get-ChildItem -Path $raiz -ErrorAction SilentlyContinue)) {
+            $p = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+            if ("$($p.DisplayName)" -eq "") { continue }
+            if ("$($p.DisplayName)|$($p.Publisher)" -notmatch $Script:PadraoTotvs) { continue }
+            # SQL Server instalado pela TOTVS: e do botao Desinstalar SQL
+            if ("$($p.DisplayName)" -match '(?i)microsoft sql') { continue }
+            $programas += [pscustomobject]@{
+                Nome = "$($p.DisplayName)"; Versao = "$($p.DisplayVersion)"; Fabricante = "$($p.Publisher)"; Chave = $k.PSChildName
+                Desinstalar = "$($p.UninstallString)"; Silencioso = "$($p.QuietUninstallString)"
+                Msi = ("$($p.WindowsInstaller)" -eq '1'); Oculto = ("$($p.SystemComponent)" -eq '1')
+            }
+        }
+    }
+    return [pscustomobject]@{
+        Servicos  = @($servicos | Sort-Object Exibicao)
+        Programas = @($programas | Sort-Object Chave -Unique | Sort-Object Nome)
+    }
+}
+
+function Get-TextoInicioServico {
+    param([string]$Inicio)
+    switch ($Inicio) {
+        'Auto' { return 'Automático' }
+        'AutoAtrasado' { return 'Automático (atraso)' }
+        'Manual' { return 'Manual' }
+        'Disabled' { return 'Desativado' }
+        default { return $Inicio }
+    }
+}
+
+function Read-ServicosTotvsGuardados {
+    # Tipo de inicializacao de antes de desativar, por servico: @{ Nome = Inicio }
+    $guardados = @{}
+    if (-not (Test-Path -LiteralPath $Script:ArquivoServicosTotvs)) { return $guardados }
+    try {
+        $lidos = Get-Content -LiteralPath $Script:ArquivoServicosTotvs -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($x in @($lidos)) { if ("$($x.Nome)" -ne "") { $guardados["$($x.Nome)"] = "$($x.Inicio)" } }
+    }
+    catch {}
+    return $guardados
+}
+
+function Save-ServicosTotvsGuardados {
+    param([hashtable]$Guardados)
+    if ($Guardados.Count -eq 0) {
+        Remove-Item -LiteralPath $Script:ArquivoServicosTotvs -Force -ErrorAction SilentlyContinue
+        return
+    }
+    $lista = @($Guardados.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ Nome = $_; Inicio = $Guardados[$_] } })
+    [System.IO.File]::WriteAllText($Script:ArquivoServicosTotvs, (ConvertTo-Json -InputObject $lista), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Invoke-ScConfigInicio {
+    # sc.exe (o Set-Service do PowerShell 5 nao tem o automatico com atraso). Devolve o codigo de saida.
+    param([string]$Nome, [string]$Inicio)
+    $modo = switch ($Inicio) { 'Auto' { 'auto' } 'AutoAtrasado' { 'delayed-auto' } 'Manual' { 'demand' } default { 'disabled' } }
+    Log-Message "CMD" "COMANDO: sc.exe config `"$Nome`" start= $modo"
+    $null = & sc.exe config "$Nome" start= $modo 2>&1
+    return $LASTEXITCODE
+}
+
+function Stop-ServicoSemTravar {
+    # Para o servico sem travar a janela: pede para parar, espera ate $Segundos e, se nao parar, encerra o processo dele.
+    # Devolve $true se parou.
+    param([string]$Nome, [int]$Segundos = 30)
+    $svc = Get-Service -Name $Nome -ErrorAction SilentlyContinue
+    if ($null -eq $svc) { return $true }
+    if ($svc.Status -eq 'Stopped') { return $true }
+    Log-Message "CMD" "COMANDO: sc.exe stop `"$Nome`""
+    $null = & sc.exe stop "$Nome" 2>&1
+    $limite = (Get-Date).AddSeconds($Segundos)
+    while ((Get-Date) -lt $limite) {
+        $svc.Refresh()
+        if ($svc.Status -eq 'Stopped') { return $true }
+        [System.Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 300
+    }
+    # Nao parou no tempo: encerra o processo do servico (so se o processo for so dele; svchost compartilhado fica)
+    $cim = Get-CimInstance Win32_Service -Filter "Name='$($Nome -replace "'", "''")'" -ErrorAction SilentlyContinue
+    if ($null -ne $cim -and [int]$cim.ProcessId -gt 0) {
+        $outros = @(Get-CimInstance Win32_Service -Filter "ProcessId=$([int]$cim.ProcessId)" -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $Nome })
+        if ($outros.Count -eq 0) {
+            Log-Message "CMD" "COMANDO: Stop-Process -Id $($cim.ProcessId) -Force ($Nome não parou em $Segundos s)"
+            Stop-Process -Id ([int]$cim.ProcessId) -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 800
+        }
+    }
+    $svc.Refresh()
+    return ($svc.Status -eq 'Stopped')
+}
+
+function Invoke-DesativarServicosTotvs {
+    # Desativa (antes, para o Windows nao religar sozinho pela recuperacao do servico) e para cada servico da TOTVS.
+    # Guarda o tipo de inicializacao de antes para o REATIVAR. Devolve @{ Ok; Falhas; Desativados }.
+    param([scriptblock]$Escrever)
+    $res = @{ Ok = $true; Falhas = @(); Desativados = 0 }
+    $guardados = Read-ServicosTotvsGuardados
+    foreach ($s in @((Get-TotvsInstalado).Servicos)) {
+        # Ja guardado numa vez anterior: mantem o tipo original (nao troca por "Desativado")
+        if (-not $guardados.ContainsKey($s.Nome) -and $s.Inicio -ne 'Disabled') { $guardados[$s.Nome] = $s.Inicio }
+        Save-ServicosTotvsGuardados $guardados
+        if ($s.Inicio -ne 'Disabled') {
+            $cod = Invoke-ScConfigInicio $s.Nome 'Disabled'
+            if ($cod -ne 0) {
+                $res.Ok = $false; $res.Falhas += "$($s.Exibicao) (não desativou, código $cod)"
+                & $Escrever "$($s.Exibicao): não consegui desativar (código $cod)"
+                continue
+            }
+        }
+        if (Stop-ServicoSemTravar $s.Nome) {
+            $res.Desativados++
+            & $Escrever "$($s.Exibicao): parado e desativado"
+        }
+        else {
+            $res.Ok = $false; $res.Falhas += "$($s.Exibicao) (desativado, mas não parou)"
+            & $Escrever "$($s.Exibicao): desativado, mas não parou. Reinicie o PC (desativado, ele não volta)."
+        }
+    }
+    return $res
+}
+
+function Invoke-ReativarServicosTotvs {
+    # Volta cada servico guardado ao tipo de inicializacao de antes e liga os que eram automaticos. Devolve @{ Ok; Falhas; Reativados }.
+    param([scriptblock]$Escrever)
+    $res = @{ Ok = $true; Falhas = @(); Reativados = 0 }
+    $guardados = Read-ServicosTotvsGuardados
+    foreach ($nome in @($guardados.Keys | Sort-Object)) {
+        $inicio = $guardados[$nome]
+        if ($null -eq (Get-Service -Name $nome -ErrorAction SilentlyContinue)) {
+            & $Escrever "${nome}: não existe mais (desinstalado), saiu da lista"
+            $guardados.Remove($nome)
+            continue
+        }
+        $cod = Invoke-ScConfigInicio $nome $inicio
+        if ($cod -ne 0) {
+            $res.Ok = $false; $res.Falhas += "$nome (código $cod)"
+            & $Escrever "${nome}: não consegui reativar (código $cod)"
+            continue
+        }
+        if ($inicio -in @('Auto', 'AutoAtrasado')) {
+            Log-Message "CMD" "COMANDO: sc.exe start `"$nome`""
+            $null = & sc.exe start "$nome" 2>&1
+        }
+        $guardados.Remove($nome)
+        $res.Reativados++
+        & $Escrever "${nome}: reativado ($(Get-TextoInicioServico $inicio))"
+    }
+    Save-ServicosTotvsGuardados $guardados
+    return $res
+}
+
+function Stop-ProcessosTotvs {
+    # Fecha os programas da TOTVS abertos (o desinstalador nao apaga arquivo em uso). Devolve quantos fechou.
+    param([scriptblock]$Escrever)
+    $n = 0
+    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID -and "$($_.Company)|$($_.Path)" -match $Script:PadraoTotvs })) {
+        Log-Message "CMD" "COMANDO: Stop-Process -Id $($p.Id) -Force ($($p.ProcessName))"
+        try { Stop-Process -Id $p.Id -Force -ErrorAction Stop; $n++; & $Escrever "Programa $($p.ProcessName) fechado" } catch {}
+    }
+    return $n
+}
+
+function Invoke-DesinstalarTotvs {
+    # Para e desativa os servicos, fecha os programas e desinstala tudo da TOTVS pelo desinstalador registrado (duas
+    # voltas, como no Desinstalar SQL). Devolve @{ Ok; Reiniciar; Falhas; Ficaram }.
+    param([scriptblock]$Escrever)
+    $codigosOk = @(0, 1605, 1614, 3010)
+    $res = @{ Ok = $true; Reiniciar = $false; Falhas = @(); Ficaram = @() }
+    & $Escrever "Parando os serviços da TOTVS..."
+    $d = Invoke-DesativarServicosTotvs -Escrever $Escrever
+    $res.Falhas += @($d.Falhas)
+    $null = Stop-ProcessosTotvs -Escrever $Escrever
+
+    for ($volta = 1; $volta -le 2; $volta++) {
+        $itens = @((Get-TotvsInstalado).Programas | ForEach-Object { [pscustomobject]@{ Item = $_; Cmd = (Get-ComandoDesinstalar $_) } })
+        $semDesinstalador = @($itens | Where-Object { $null -eq $_.Cmd })
+        if ($volta -eq 1) { foreach ($x in $semDesinstalador) { & $Escrever "$($x.Item.Nome): sem desinstalador registrado (tire pelos Programas e Recursos)" } }
+        # Os que saem sem janela primeiro; os que pedem confirmacao na janela deles por ultimo (e so na primeira volta)
+        $itens = @($itens | Where-Object { $null -ne $_.Cmd -and ($volta -eq 1 -or $_.Cmd.Silencioso) } | Sort-Object { -not $_.Cmd.Silencioso })
+        if ($itens.Count -eq 0) { break }
+        if ($volta -gt 1) { & $Escrever "Segunda volta: tentando de novo o que dependia de outro componente..." }
+        $tirou = 0
+        foreach ($x in $itens) {
+            & $Escrever "Desinstalando $($x.Item.Nome)$(if (-not $x.Cmd.Silencioso) { ' (confirme na janela dele)' })..."
+            Log-Message "CMD" "COMANDO: `"$($x.Cmd.Exe)`" $($x.Cmd.Args)"
+            try { $cod = Invoke-ProcessoSemTravar $x.Cmd.Exe $x.Cmd.Args -Visivel:(-not $x.Cmd.Silencioso) }
+            catch { $cod = -1; & $Escrever "  não abriu: $($_.Exception.Message)" }
+            if ($cod -eq 3010) { $res.Reiniciar = $true }
+            if ($cod -in $codigosOk) { $tirou++ } else { & $Escrever "  código $cod" }
+        }
+        if ($tirou -eq 0) { break }
+    }
+
+    $fim = Get-TotvsInstalado
+    $res.Ficaram = @($fim.Programas | ForEach-Object { $_.Nome })
+    # Servico que sobrou sem programa (o desinstalador nao tirou): fica desativado, nao atrapalha
+    $sobrou = @($fim.Servicos | ForEach-Object { $_.Exibicao })
+    if ($sobrou.Count -gt 0) { & $Escrever "Serviço(s) que o desinstalador deixou, ficam desativados: $($sobrou -join ', ')" }
+    if ($res.Ficaram.Count -gt 0 -or $res.Falhas.Count -gt 0) { $res.Ok = $false }
+    return $res
+}
+
+function Show-Totvs {
+    # Botao TOTVS: mostra servicos e programas achados e deixa escolher entre desativar (com volta) e desinstalar.
+    # A janela nao fecha no meio de uma acao.
+    param($Button)
+    $titulo = "TOTVS: desativar ou desinstalar"
+    $inv = Get-TotvsInstalado
+    $guardadosIni = Read-ServicosTotvsGuardados
+    Log-Message "INFO" "TOTVS: $($inv.Servicos.Count) serviço(s) e $($inv.Programas.Count) programa(s) achados$(if ($guardadosIni.Count -gt 0) { "; $($guardadosIni.Count) serviço(s) desativado(s) pelo Preparador" })"
+    if ($inv.Servicos.Count -eq 0 -and $inv.Programas.Count -eq 0) {
+        [System.Windows.Forms.MessageBox]::Show("Não achei serviços nem programas da TOTVS (ou DocFiscAll) neste PC.", $titulo, "OK", "Information") | Out-Null
+        return
+    }
+
+    $f = New-ToolForm $titulo 820 620
+    New-ToolLabel $f "Sistema TOTVS neste PC" 20 16 11 -Negrito | Out-Null
+    $lblExplicaTv = New-ToolLabel $f "PARAR E DESATIVAR: para os serviços da TOTVS e impede que liguem de novo. Tem volta: o REATIVAR devolve cada serviço como estava. DESINSTALAR: tira os programas da TOTVS pelo desinstalador deles (sem volta). Nenhuma das duas mexe no SQL Server nem nos bancos; para tirar o SQL, use o Desinstalar SQL." 20 44 9.5 -Cor $Script:UiSuave -W 770
+    $lblExplicaTv.Height = 58
+    $lvTv = New-Object System.Windows.Forms.ListView
+    $lvTv.Location = New-Object System.Drawing.Point(20, 108)
+    $lvTv.Size = New-Object System.Drawing.Size(770, 330)
+    $lvTv.Anchor = 'Top, Left, Right, Bottom'
+    Format-ToolListView $lvTv
+    [void]$lvTv.Columns.Add("Tipo", 80)
+    [void]$lvTv.Columns.Add("Nome", 330)
+    [void]$lvTv.Columns.Add("Fabricante", 160)
+    [void]$lvTv.Columns.Add("Situação", 190)
+    $preencherTv = {
+        $lvTv.Items.Clear()
+        $atual = Get-TotvsInstalado
+        foreach ($s in $atual.Servicos) {
+            $it = New-Object System.Windows.Forms.ListViewItem("Serviço")
+            $estado = if ($s.Estado -eq 'Running') { 'Em execução' } elseif ($s.Estado -eq 'Stopped') { 'Parado' } else { $s.Estado }
+            [void]$it.SubItems.Add($s.Exibicao); [void]$it.SubItems.Add($s.Fabricante)
+            [void]$it.SubItems.Add("$estado, $(Get-TextoInicioServico $s.Inicio)"); [void]$lvTv.Items.Add($it)
+        }
+        foreach ($p in $atual.Programas) {
+            $it = New-Object System.Windows.Forms.ListViewItem("Programa")
+            [void]$it.SubItems.Add("$($p.Nome)$(if ($p.Oculto) { ' (componente)' })"); [void]$it.SubItems.Add($p.Fabricante)
+            [void]$it.SubItems.Add($(if ("$($p.Versao)" -ne "") { "Instalado, v$($p.Versao)" } else { "Instalado" })); [void]$lvTv.Items.Add($it)
+        }
+        $guardados = Read-ServicosTotvsGuardados
+        $btnReativarTv.Enabled = ($guardados.Count -gt 0)
+    }
+    [void]$f.Controls.Add($lvTv)
+    $txtLogTv = New-Object System.Windows.Forms.TextBox
+    $txtLogTv.Multiline = $true
+    $txtLogTv.ReadOnly = $true
+    $txtLogTv.ScrollBars = 'Vertical'
+    $txtLogTv.Location = New-Object System.Drawing.Point(20, 446)
+    $txtLogTv.Size = New-Object System.Drawing.Size(770, 76)
+    $txtLogTv.Anchor = 'Left, Right, Bottom'
+    $txtLogTv.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34)
+    $txtLogTv.ForeColor = $Script:UiTexto
+    $txtLogTv.BorderStyle = 'FixedSingle'
+    [void]$f.Controls.Add($txtLogTv)
+    $btnDesativarTv = New-ToolButton $f "PARAR E DESATIVAR SERVIÇOS" 20 532 240 34 $Script:UiAzul $null "Para os serviços da TOTVS e deixa como Desativado. Tem volta pelo REATIVAR."
+    $btnReativarTv = New-ToolButton $f "REATIVAR SERVIÇOS" 270 532 170 34 $Script:UiCinza $null "Devolve os serviços que o Preparador desativou ao tipo de inicialização de antes e liga os automáticos."
+    $btnDesinstalarTv = New-ToolButton $f "DESINSTALAR TOTVS" 450 532 190 34 $Script:UiVermelho $null "Para os serviços e desinstala os programas da TOTVS pelo desinstalador deles. Não tem volta."
+    $btnFecharTv = New-ToolButton $f "FECHAR" 650 532 140 34 $Script:UiCinza $null ""
+    foreach ($b in @($btnDesativarTv, $btnReativarTv, $btnDesinstalarTv, $btnFecharTv)) { $b.Anchor = 'Left, Bottom' }
+    $btnFecharTv.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $f.CancelButton = $btnFecharTv
+    & $preencherTv
+    $txtLogTv.Text = "$($inv.Servicos.Count) serviço(s) e $($inv.Programas.Count) programa(s) da TOTVS. Nada foi mexido ainda.$(if ($guardadosIni.Count -gt 0) { " Há $($guardadosIni.Count) serviço(s) desativado(s) pelo Preparador (REATIVAR devolve)." })"
+
+    $estadoTv = @{ Ocupado = $false }
+    $escreverTv = {
+        param($Texto)
+        Log-Message "INFO" "TOTVS: $Texto"
+        $txtLogTv.AppendText("`r`n$Texto")
+        [System.Windows.Forms.Application]::DoEvents()
+    }
+    # Roda uma acao com os botoes travados e a lista atualizada no fim
+    $rodarTv = {
+        param([scriptblock]$Acao)
+        $estadoTv.Ocupado = $true
+        foreach ($b in @($btnDesativarTv, $btnReativarTv, $btnDesinstalarTv, $btnFecharTv)) { $b.Enabled = $false }
+        try { & $Acao }
+        catch {
+            Log-Message "ERRO" "TOTVS: erro - $($_.Exception.Message)"
+            & $escreverTv "Erro: $($_.Exception.Message)"
+        }
+        finally {
+            $estadoTv.Ocupado = $false
+            foreach ($b in @($btnDesativarTv, $btnDesinstalarTv, $btnFecharTv)) { $b.Enabled = $true }
+            & $preencherTv
+        }
+    }
+
+    $btnDesativarTv.Add_Click({
+            $qtd = @((Get-TotvsInstalado).Servicos).Count
+            if ($qtd -eq 0) { & $escreverTv "Não há serviço da TOTVS para desativar."; return }
+            $resp = [System.Windows.Forms.MessageBox]::Show($f, "Parar e desativar $qtd serviço(s) da TOTVS?`r`n`r`nO sistema da TOTVS para de funcionar neste PC. Tem volta: o REATIVAR devolve como estava.", $titulo, "YesNo", "Question", "Button2")
+            if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "TOTVS: desativar cancelado na confirmação"; return }
+            & $rodarTv {
+                Log-Message "INFO" "TOTVS: desativar serviços, confirmado pelo técnico"
+                $r = Invoke-DesativarServicosTotvs -Escrever $escreverTv
+                if ($r.Ok) {
+                    Log-Message "SUCESSO" "TOTVS: $($r.Desativados) serviço(s) parado(s) e desativado(s)"
+                    & $escreverTv "Pronto: $($r.Desativados) serviço(s) parado(s) e desativado(s)."
+                }
+                else {
+                    Log-Message "ERRO" "TOTVS: desativar terminou com pendências - $($r.Falhas -join '; ')"
+                    & $escreverTv "Terminou com pendências (veja acima). Reinicie o PC e confira de novo."
+                }
+            }
+        })
+    $btnReativarTv.Add_Click({
+            $resp = [System.Windows.Forms.MessageBox]::Show($f, "Reativar os serviços da TOTVS que o Preparador desativou, como estavam antes?", $titulo, "YesNo", "Question", "Button2")
+            if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "TOTVS: reativar cancelado na confirmação"; return }
+            & $rodarTv {
+                Log-Message "INFO" "TOTVS: reativar serviços, confirmado pelo técnico"
+                $r = Invoke-ReativarServicosTotvs -Escrever $escreverTv
+                if ($r.Ok) {
+                    Log-Message "SUCESSO" "TOTVS: $($r.Reativados) serviço(s) reativado(s)"
+                    & $escreverTv "Pronto: $($r.Reativados) serviço(s) reativado(s)."
+                }
+                else {
+                    Log-Message "ERRO" "TOTVS: reativar terminou com pendências - $($r.Falhas -join '; ')"
+                    & $escreverTv "Terminou com pendências (veja acima)."
+                }
+            }
+        })
+    $btnDesinstalarTv.Add_Click({
+            $qtd = @((Get-TotvsInstalado).Programas).Count
+            if ($qtd -eq 0) { & $escreverTv "Não há programa da TOTVS nos Programas e Recursos. Para só parar os serviços, use PARAR E DESATIVAR."; return }
+            $resp = [System.Windows.Forms.MessageBox]::Show($f, "Desinstalar $qtd programa(s) da TOTVS deste PC?`r`n`r`nAntes, os serviços dela são parados e desativados e os programas abertos são fechados. Não tem como desfazer: para voltar, só instalando de novo.`r`n`r`nO SQL Server e os bancos não são mexidos.", $titulo, "YesNo", "Warning", "Button2")
+            if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "TOTVS: desinstalar cancelado na confirmação"; return }
+            & $rodarTv {
+                Log-Message "INFO" "TOTVS: desinstalar, confirmado pelo técnico"
+                $r = Invoke-DesinstalarTotvs -Escrever $escreverTv
+                if ($r.Ok) {
+                    Log-Message "SUCESSO" "TOTVS: programas desinstalados"
+                    & $escreverTv "Pronto: os programas da TOTVS saíram.$(if ($r.Reiniciar) { ' Reinicie o PC para terminar.' })"
+                }
+                else {
+                    $listaFalhas = @($r.Falhas) + @($r.Ficaram | ForEach-Object { "ficou: $_" })
+                    Log-Message "ERRO" "TOTVS: desinstalar terminou com pendências - $($listaFalhas -join '; ')"
+                    & $escreverTv "Terminou com pendências (veja acima). Reinicie o PC e rode de novo; o que ainda ficar, tire pelos Programas e Recursos."
+                }
+                [System.Windows.Forms.MessageBox]::Show($f, $(if ($r.Ok) { "Pronto: os programas da TOTVS saíram.$(if ($r.Reiniciar) { "`r`n`r`nReinicie o PC para terminar." })" } else { "Terminou com pendências:`r`n`r`n$((@($r.Falhas) + @($r.Ficaram | ForEach-Object { "ficou: $_" })) -join "`r`n")`r`n`r`nReinicie o PC e rode de novo." }), $titulo, "OK", $(if ($r.Ok) { "Information" } else { "Warning" })) | Out-Null
+            }
+        })
+    # Durante uma acao a janela nao fecha (um desinstalador ainda pode estar rodando)
+    $f.Add_FormClosing({
+            param($s, $e)
+            if ($estadoTv.Ocupado) { $e.Cancel = $true }
+        })
+    [void]$f.ShowDialog()
+    $f.Dispose()
+}
+
 # Versoes que o seletor (NetPDV, Link XMenu, Concentrador, Tablet, Totem) oferece; tambem alimenta o menu do botao direito
 function Get-VersoesSelector {
     param([string]$Type)
@@ -23712,7 +24118,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.00"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.01"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -24496,6 +24902,9 @@ function Add-Btn {
     elseif ($U -eq "DESINSTALAR-SQL") {
         $b.Add_Click({ Show-DesinstalarSql $this })
     }
+    elseif ($U -eq "TOTVS") {
+        $b.Add_Click({ Show-Totvs $this })
+    }
     elseif ($U -eq "OPENVSPE") {
         # Link resolvido na hora do clique (ultima Release publicada)
         $b.Add_Click({ Install-OpenVspe $this })
@@ -24577,6 +24986,7 @@ Add-CopiarLinkAoBotao $bSqlMan "https://go.microsoft.com/fwlink/?linkid=866658" 
 [void]$tbl.Controls.Add($bSqlMan)
 # Vermelho: apaga coisas (o cliente com SQL de outro sistema precisa tirar antes de instalar o nosso)
 Add-Btn "Desinstalar SQL (tudo com SQL no nome)" "" "DESINSTALAR-SQL" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que já tem o SQL de outro sistema: mostra tudo que tem SQL no nome (de qualquer fabricante) e desinstala, primeiro as instâncias do SQL Server (pelo instalador do próprio SQL, sem janelas) e depois os programas. A pasta Microsoft SQL Server é renomeada como backup, com os bancos antigos dentro. Se o PC tiver o banco NetWebPDV, pede para digitar DESINSTALAR. No fim, reinicie o PC antes de instalar o SQL novo."
+Add-Btn "TOTVS: desativar ou desinstalar" "" "TOTVS" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que tinha o sistema da TOTVS (Food Service, PDV, DocFiscAll): mostra os serviços e programas dela. PARAR E DESATIVAR para os serviços e impede que liguem de novo (tem volta pelo REATIVAR). DESINSTALAR tira os programas pelo desinstalador deles (sem volta). Não mexe no SQL Server nem nos bancos."
 
 Add-Title "PROGRAMAS NETCONTROLL"
 Add-Btn "Concentrador (Instalador)" "" "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe" "Concentrador.exe" -Color $colorBlue -Help "Instalador automático do Concentrador XMenu."
@@ -24887,7 +25297,7 @@ $bRam.Add_Click({ Show-LiberarMemoria })
 [void]$tbl.Controls.Add($bRam)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.00 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.01 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -24900,7 +25310,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.00"
+Log-Message "LOG" "NOVO NA v6.01"
+Log-Message "SUCESSO" "  TOTVS: novo botão em Banco de Dados que acha os serviços e programas da TOTVS (Food Service, PDV, DocFiscAll); para e desativa os serviços (com volta pelo REATIVAR) ou desinstala os programas, sem mexer no SQL nem nos bancos"
 Log-Message "SUCESSO" "  LPR: impressora sem MAC guardado (PC desligado) tem o MAC guardado sozinho quando o PC liga, com uma linha só no log; a janela LPR mostra esse MAC"
 Log-Message "SUCESSO" "  Movimentação aberta: pagamentos de entregas abertas são consultados na tabela EntregasCaixa"
 Log-Message "SUCESSO" "  Movimentação aberta: inclui balcão pendente sem registro na StatusMesa quando não há vínculo com pedido nem evidência de fechamento"
