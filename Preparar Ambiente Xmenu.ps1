@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.02
+# PREPARADOR XMENU v6.03
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -23192,11 +23192,18 @@ function Get-VersoesSelector {
         $versions += @{Name = "Totem 1.0.88.50"; Url = "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Tablet_totem/Totem.1.0.88.50.zip"; File = "Totem_1.0.88.50.zip" }
         $versions += @{Name = "Totem 1.0.88.44"; Url = "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Tablet_totem/Totem.1.0.88.44.zip"; File = "Totem_1.0.88.44.zip" }
     }
-    elseif ($Type -eq "KDS") {
-        # O KDS Monitor so tem a linha 5.0 (Get-Apps50): nenhuma versao em ZIP
+    elseif ($Type -eq "KDS" -or $Type -eq "Paineis") {
+        # O KDS Monitor e os Paineis (Chamada e Entregadores) so tem a linha 5.x (Get-Apps50): nenhuma versao em ZIP
     }
     else {
-        # A 1.3.68.0 precisa do AjustesInstalacao.exe dentro da pasta extraida
+        # A 5.4.0.0, a 5.0.0.18 e a 1.3.68.0 precisam do AjustesInstalacao.exe dentro da pasta extraida:
+        # vai junto com o ZIP (Extras)
+        $versions += @{Name = "Concentrador v5.4.0.0"; Url = "https://netcontroll.com.br/util/instaladores/Concentrador/5.4.0.0/Concentrador.zip"; File = "Concentrador.5.4.0.0.zip"
+            Extras = @(@{ Url = "https://netcontroll.com.br/util/instaladores/Concentrador/5.4.0.0/AjustesInstalacao.exe"; File = "AjustesInstalacao.exe" })
+        }
+        $versions += @{Name = "Concentrador v5.0.0.18"; Url = "https://netcontroll.com.br/util/instaladores/Concentrador/5.0.0.18/Concentrador.zip"; File = "Concentrador.5.0.0.18.zip"
+            Extras = @(@{ Url = "https://netcontroll.com.br/util/instaladores/Concentrador/5.0.0.18/AjustesInstalacao.exe"; File = "AjustesInstalacao.exe" })
+        }
         $versions += @{Name = "Concentrador v1.3.68.0"; Url = "https://netcontroll.com.br/util/instaladores/Concentrador/1.3.68.0/Concentrador.zip"; File = "Concentrador.1.3.68.0.zip"
             Extras = @(@{ Url = "https://netcontroll.com.br/util/instaladores/Concentrador/1.3.68.0/AjustesInstalacao.exe"; File = "AjustesInstalacao.exe" })
         }
@@ -23211,21 +23218,31 @@ function Get-VersoesSelector {
     return $versions
 }
 
-# Apps da linha 5.0 no site da NetControll (Apps/<versao>/<pasta>/): cada um tem instalador, executavel e APK.
-# Cada app anda na sua versao (hoje todos na 5.0.0.16: NetPDV, KDS, Totem, Totem Pesavel e Cardapio Tablet).
-# Aba = nome da aba no seletor do botao (o Totem tem duas: Totem e Pesavel).
+# Apps da linha 5.x no site da NetControll (Apps/<versao>/<pasta>/): cada um tem instalador, executavel e APK.
+# Versoes = as que aparecem na lista do seletor, a mais nova primeiro (hoje 5.4.0.0 e 5.0.0.18; as outras 5.0 sairam).
+# Qualquer outra (ex.: NetPDV 5.4.X.0) vai pela versao manual, digitada inteira. Versao = a mais nova (padrao da manual).
+# Aba = nome da aba no seletor do botao (o Totem tem duas: Totem e Pesavel; os Paineis tambem: Chamada e Entregadores).
 function Get-Apps50 {
     param([string]$Type)
+    $nova = "5.4.0.0"
+    $duas = @("5.4.0.0", "5.0.0.18")
     switch ($Type) {
-        "PDV" { return @(@{ Nome = "NetPDV"; Aba = "Versão 5.0"; Versao = "5.0.0.16"; Pasta = "xmenu-pdv"; Base = "NetPDV" }) }
+        "PDV" { return @(@{ Nome = "NetPDV"; Aba = "Versão 5.x"; Versao = $nova; Versoes = $duas; Pasta = "xmenu-pdv"; Base = "NetPDV" }) }
         "Totem" {
             return @(
-                @{ Nome = "Totem"; Aba = "Totem 5.0"; Versao = "5.0.0.16"; Pasta = "xmenu-autoatendimento"; Base = "Totem" },
-                @{ Nome = "Totem Pesável"; Aba = "Pesável 5.0"; Versao = "5.0.0.16"; Pasta = "xmenu-autoatendimentobalanca"; Base = "AutoAtendimentoBalanca" }
+                @{ Nome = "Totem"; Aba = "Totem 5.x"; Versao = $nova; Versoes = $duas; Pasta = "xmenu-autoatendimento"; Base = "Totem" },
+                @{ Nome = "Totem Pesável"; Aba = "Pesável 5.x"; Versao = $nova; Versoes = $duas; Pasta = "xmenu-autoatendimentobalanca"; Base = "AutoAtendimentoBalanca" }
             )
         }
-        "Tablet" { return @(@{ Nome = "Cardápio Tablet"; Aba = "Versão 5.0"; Versao = "5.0.0.16"; Pasta = "xmenu-tablet-cardapio"; Base = "TabletCardapio" }) }
-        "KDS" { return @(@{ Nome = "KDS Monitor"; Aba = "Versão 5.0"; Versao = "5.0.0.16"; Pasta = "xmenu-app-monitor"; Base = "KDSMonitor" }) }
+        "Tablet" { return @(@{ Nome = "Cardápio Tablet"; Aba = "Versão 5.x"; Versao = $nova; Versoes = $duas; Pasta = "xmenu-tablet-cardapio"; Base = "TabletCardapio" }) }
+        "KDS" { return @(@{ Nome = "KDS Monitor"; Aba = "Versão 5.x"; Versao = $nova; Versoes = $duas; Pasta = "xmenu-app-monitor"; Base = "KDSMonitor" }) }
+        # Paineis: so a 5.4.0.0 veio com link; outra versao vai pela versao manual
+        "Paineis" {
+            return @(
+                @{ Nome = "Painel de Chamada"; Aba = "Chamada 5.x"; Versao = $nova; Versoes = @($nova); Pasta = "xmenu-painel-chamada"; Base = "PainelChamada" },
+                @{ Nome = "Painel Entregadores"; Aba = "Entregadores 5.x"; Versao = $nova; Versoes = @($nova); Pasta = "xmenu-painel-entregadores"; Base = "PainelEntregadores" }
+            )
+        }
     }
     return @()
 }
@@ -23236,12 +23253,93 @@ function Get-UrlApp50 {
 }
 
 function Get-ArquivosApp50 {
+    # Os 3 arquivos de cada versao da lista (a mais nova primeiro); cada item sabe a sua versao
     param($App)
-    return @(
-        @{ Name = "$($App.Base)-setup.exe (instalador) - v$($App.Versao)"; Arquivo = "$($App.Base)-setup.exe" },
-        @{ Name = "$($App.Base).exe (executável) - v$($App.Versao)"; Arquivo = "$($App.Base).exe" },
-        @{ Name = "$($App.Base).apk (Android) - v$($App.Versao)"; Arquivo = "$($App.Base).apk" }
-    )
+    $lista = @()
+    foreach ($ver in @($App.Versoes)) {
+        $lista += @{ Name = "$($App.Base)-setup.exe (instalador) - v$ver"; Arquivo = "$($App.Base)-setup.exe"; Versao = $ver }
+        $lista += @{ Name = "$($App.Base).exe (executável) - v$ver"; Arquivo = "$($App.Base).exe"; Versao = $ver }
+        $lista += @{ Name = "$($App.Base).apk (Android) - v$ver"; Arquivo = "$($App.Base).apk"; Versao = $ver }
+    }
+    return $lista
+}
+
+function Show-QrCodeLink {
+    # QR code do link (APK dos apps 5.x): o celular ou tablet le na tela e baixa direto, sem cabo nem pendrive.
+    # Usa o mesmo gerador do espelho fiscal (Initialize-QrCodigo). A imagem pode ser copiada para mandar ao cliente.
+    param([string]$Url, [string]$Descricao)
+    try {
+        Initialize-QrCodigo
+        $matQr = [XMenuTools.QrCodigo]::Gerar($Url)
+    }
+    catch {
+        [System.Windows.Forms.MessageBox]::Show("Não consegui gerar o QR code neste PC:`r`n$($_.Exception.Message)`r`n`r`nUse o copiar link.", "QR code", "OK", "Warning") | Out-Null
+        return
+    }
+    $nQr = $matQr.GetLength(0)
+    $zonaQr = 4   # margem branca em volta (o leitor do celular precisa dela)
+    $modQr = [int][Math]::Max(3, [Math]::Floor(300 / ($nQr + 2 * $zonaQr)))
+    $ladoQr = ($nQr + 2 * $zonaQr) * $modQr
+    $bmpQr = New-Object System.Drawing.Bitmap($ladoQr, $ladoQr)
+    $gQr = [System.Drawing.Graphics]::FromImage($bmpQr)
+    $gQr.Clear([System.Drawing.Color]::White)
+    for ($yq = 0; $yq -lt $nQr; $yq++) {
+        for ($xq = 0; $xq -lt $nQr; $xq++) {
+            if ($matQr[$yq, $xq]) { $gQr.FillRectangle([System.Drawing.Brushes]::Black, ($xq + $zonaQr) * $modQr, ($yq + $zonaQr) * $modQr, $modQr, $modQr) }
+        }
+    }
+    $gQr.Dispose()
+    Log-Message "INFO" "QR code aberto: $Descricao"
+
+    $fQr = New-Object System.Windows.Forms.Form
+    $fQr.Text = "QR code - $Descricao"; $fQr.StartPosition = 'CenterParent'
+    $fQr.BackColor = [System.Drawing.Color]::FromArgb(30, 30, 30); $fQr.ForeColor = 'White'
+    $fQr.FormBorderStyle = 'FixedDialog'; $fQr.MaximizeBox = $false; $fQr.MinimizeBox = $false
+    $largQr = [Math]::Max($ladoQr, 330)
+    $picQr = New-Object System.Windows.Forms.PictureBox
+    $picQr.Image = $bmpQr; $picQr.SizeMode = 'AutoSize'
+    $picQr.Location = New-Object System.Drawing.Point([int](20 + ($largQr - $ladoQr) / 2), 15)
+    [void]$fQr.Controls.Add($picQr)
+    $yQr = 15 + $ladoQr + 10
+    $lblQr = New-Object System.Windows.Forms.Label
+    $lblQr.Text = "Aponte a câmera do celular ou tablet para baixar:`r`n$Descricao"
+    $lblQr.Location = New-Object System.Drawing.Point(20, $yQr); $lblQr.AutoSize = $true
+    $lblQr.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+    [void]$fQr.Controls.Add($lblQr)
+    $yQr += 40
+    $txtQr = New-Object System.Windows.Forms.TextBox
+    $txtQr.Text = $Url; $txtQr.ReadOnly = $true
+    $txtQr.Location = New-Object System.Drawing.Point(20, $yQr); $txtQr.Width = $largQr
+    $txtQr.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 60); $txtQr.ForeColor = 'White'
+    [void]$fQr.Controls.Add($txtQr)
+    $yQr += 32
+    $novoBotaoQr = {
+        param([string]$Texto, [int]$X, [int]$Larg)
+        $bq = New-Object System.Windows.Forms.Button
+        $bq.Text = $Texto; $bq.Location = New-Object System.Drawing.Point($X, $yQr); $bq.Size = New-Object System.Drawing.Size($Larg, 30)
+        $bq.FlatStyle = 'Flat'; $bq.BackColor = [System.Drawing.Color]::FromArgb(45, 45, 52); $bq.ForeColor = 'White'; $bq.Cursor = 'Hand'
+        [void]$fQr.Controls.Add($bq)
+        return $bq
+    }
+    $btnQrLink = & $novoBotaoQr "copiar link" 20 105
+    $btnQrLink.Tag = $Url
+    $btnQrLink.Add_Click({
+            try { Set-Clipboard -Value "$($this.Tag)" -ErrorAction Stop }
+            catch { [System.Windows.Forms.Clipboard]::SetText("$($this.Tag)") }
+            $this.Text = "copiado!"
+        })
+    $btnQrImg = & $novoBotaoQr "copiar imagem" 131 105
+    $btnQrImg.Tag = $bmpQr
+    $btnQrImg.Add_Click({
+            try { [System.Windows.Forms.Clipboard]::SetImage($this.Tag); $this.Text = "copiada!" }
+            catch { $this.Text = "não copiou" }
+        })
+    $btnQrFechar = & $novoBotaoQr "fechar" ([int](20 + $largQr - 90)) 90
+    $btnQrFechar.DialogResult = 'Cancel'
+    $fQr.CancelButton = $btnQrFechar
+    $fQr.ClientSize = New-Object System.Drawing.Size([int]($largQr + 40), [int]($yQr + 45))
+    try { [void]$fQr.ShowDialog() }
+    finally { $fQr.Dispose(); $bmpQr.Dispose() }
 }
 
 function Get-NomeArqApp50 {
@@ -23251,14 +23349,13 @@ function Get-NomeArqApp50 {
 }
 
 function Add-PaginaApp50 {
-    # Pagina de um app 5.0 dentro do seletor (aba, ou painel quando o app so tem a 5.0): lista dos 3 arquivos,
-    # copiar link, baixar e a versao manual (o "5.0." fixo e o resto digitado, ex.: 0.12; muda dos dois lados:
-    # 5.0.0.13, 5.0.1.0...). O estado fica no Tag do container e os cliques so leem dali: a mesma janela pode ter
-    # duas paginas (Totem e Pesavel) sem uma pegar a lista da outra.
+    # Pagina de um app 5.x dentro do seletor (aba, ou painel quando o botao so tem um app 5.x): lista dos 3 arquivos
+    # de cada versao (5.4.0.0 e 5.0.0.18), copiar link, baixar, QR CODE (so APK) e a versao manual, digitada inteira
+    # (ex.: 5.4.1.0 para o NetPDV 5.4.X.0). O estado fica no Tag do container e os cliques so leem dali: a mesma
+    # janela pode ter duas paginas (Totem e Pesavel) sem uma pegar a lista da outra.
     # O instalador e o exe abrem sozinhos depois de baixar; o apk (Android) so baixa e abre a pasta.
     param($Pai, $App)
     $arquivos = @(Get-ArquivosApp50 $App)
-    $fimVersao = $App.Versao.Substring(4)
 
     $lbl50 = New-Object System.Windows.Forms.Label; $lbl50.Text = "$($App.Nome) - selecione da lista:"; $lbl50.Location = '20,20'; $lbl50.AutoSize = $true
     [void]$Pai.Controls.Add($lbl50)
@@ -23303,7 +23400,17 @@ function Add-PaginaApp50 {
     }
     $Script:ManualInvalidoApp50 = {
         param($Estado)
-        [System.Windows.Forms.MessageBox]::Show("Digite o final da versão no formato $($Estado.FimVersao) (Ex: $($Estado.FimVersao) para a $($Estado.App.Versao))", "Erro", "OK", "Warning") | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Digite a versão inteira, com os 4 números (Ex: $($Estado.App.Versao), 5.4.1.0 ou 5.0.0.18)", "Erro", "OK", "Warning") | Out-Null
+    }
+    # QR code so para APK: o tipo vem da lista de cima
+    $Script:QrApp50 = {
+        param($Estado, [string]$Versao)
+        $sel = $Estado.Arquivos[$Estado.Lista.SelectedIndex]
+        if ($sel.Arquivo -notlike '*.apk') {
+            [System.Windows.Forms.MessageBox]::Show("O QR code é para o APK (Android): escolha o .apk na lista de cima.", "QR code", "OK", "Information") | Out-Null
+            return
+        }
+        Show-QrCodeLink (Get-UrlApp50 $Estado.App $Versao $sel.Arquivo) "$($Estado.App.Nome) $($sel.Arquivo) v$Versao"
     }
     # Escolha que volta para o Open-Selector pelo Tag da janela
     $Script:EscolheApp50 = {
@@ -23318,49 +23425,72 @@ function Add-PaginaApp50 {
     $btnLink50.Add_Click({
             $st = $this.Parent.Tag
             $sel = $st.Arquivos[$st.Lista.SelectedIndex]
-            & $Script:CopiaLinkApp50 $this (Get-UrlApp50 $st.App $st.App.Versao $sel.Arquivo) $sel.Name
+            & $Script:CopiaLinkApp50 $this (Get-UrlApp50 $st.App $sel.Versao $sel.Arquivo) $sel.Name
         })
 
     $btn50 = New-Object System.Windows.Forms.Button
-    $btn50.Text = "BAIXAR SELECIONADO"; $btn50.Location = '20,80'; $btn50.Size = '340,35'
+    $btn50.Text = "BAIXAR SELECIONADO"; $btn50.Location = '20,80'; $btn50.Size = '250,35'
     $btn50.BackColor = [System.Drawing.Color]::FromArgb(14, 88, 62); $btn50.ForeColor = 'White'; $btn50.FlatStyle = 'Flat'
     $btn50.Add_Click({
             $st = $this.Parent.Tag
             $sel = $st.Arquivos[$st.Lista.SelectedIndex]
-            & $Script:EscolheApp50 $this $st.App.Versao $sel $sel.Name
+            & $Script:EscolheApp50 $this $sel.Versao $sel $sel.Name
         })
     [void]$Pai.Controls.Add($btn50)
+    # QR CODE do APK escolhido na lista (para baixar pelo celular/tablet); com outro tipo escolhido fica apagado
+    $btnQr50 = New-Object System.Windows.Forms.Button
+    $btnQr50.Text = "QR CODE"; $btnQr50.Location = '276,80'; $btnQr50.Size = '84,35'
+    $btnQr50.BackColor = [System.Drawing.Color]::FromArgb(45, 45, 52); $btnQr50.ForeColor = 'White'; $btnQr50.FlatStyle = 'Flat'
+    $btnQr50.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
+    $btnQr50.Cursor = 'Hand'
+    $btnQr50.Enabled = ($arquivos[0].Arquivo -like '*.apk')
+    $btnQr50.Add_Click({
+            $st = $this.Parent.Tag
+            & $Script:QrApp50 $st $st.Arquivos[$st.Lista.SelectedIndex].Versao
+        })
+    [void]$Pai.Controls.Add($btnQr50)
+    $cb50.Add_SelectedIndexChanged({
+            $st = $this.Parent.Tag
+            if ($null -eq $st -or $this.SelectedIndex -lt 0) { return }
+            $st.BotaoQr.Enabled = ($st.Arquivos[$this.SelectedIndex].Arquivo -like '*.apk')
+        })
 
     $sep50 = New-Object System.Windows.Forms.Label; $sep50.Text = "__________________________________________________"
     $sep50.Location = '20,125'; $sep50.AutoSize = $true; $sep50.ForeColor = 'Gray'
     [void]$Pai.Controls.Add($sep50)
-    $lblMan50 = New-Object System.Windows.Forms.Label; $lblMan50.Text = "Ou digite a Versao Manual:"; $lblMan50.Location = '20,155'; $lblMan50.AutoSize = $true
+    $lblMan50 = New-Object System.Windows.Forms.Label; $lblMan50.Text = "Ou digite a versão inteira (ex.: 5.4.1.0):"; $lblMan50.Location = '20,155'; $lblMan50.AutoSize = $true
     [void]$Pai.Controls.Add($lblMan50)
-    $lblPre50 = New-Object System.Windows.Forms.Label; $lblPre50.Text = "5.0."; $lblPre50.Location = '20,183'; $lblPre50.AutoSize = $true; $lblPre50.Font = New-Object System.Drawing.Font("Consolas", 12)
-    [void]$Pai.Controls.Add($lblPre50)
     $txtMan50 = New-Object System.Windows.Forms.TextBox
-    $txtMan50.Location = '75,180'; $txtMan50.Width = 80; $txtMan50.Text = $fimVersao; $txtMan50.MaxLength = 12; $txtMan50.Font = New-Object System.Drawing.Font("Consolas", 10); $txtMan50.TextAlign = 'Center'
+    $txtMan50.Location = '20,180'; $txtMan50.Width = 105; $txtMan50.Text = $App.Versao; $txtMan50.MaxLength = 20; $txtMan50.Font = New-Object System.Drawing.Font("Consolas", 10); $txtMan50.TextAlign = 'Center'
     [void]$Pai.Controls.Add($txtMan50)
     $btnMan50 = New-Object System.Windows.Forms.Button
-    $btnMan50.Text = "BAIXAR MANUAL"; $btnMan50.Location = '165,178'; $btnMan50.Size = '120,30'; $btnMan50.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
+    $btnMan50.Text = "BAIXAR MANUAL"; $btnMan50.Location = '131,178'; $btnMan50.Size = '110,30'; $btnMan50.Font = New-Object System.Drawing.Font("Segoe UI", 8, [System.Drawing.FontStyle]::Bold)
     $btnMan50.BackColor = [System.Drawing.Color]::FromArgb(46, 204, 113); $btnMan50.ForeColor = 'White'; $btnMan50.FlatStyle = 'Flat'
     $btnMan50.Add_Click({
             $st = $this.Parent.Tag
-            $v = $st.Manual.Text.Trim()
-            if ($v -notmatch '^\d+\.\d+$') { & $Script:ManualInvalidoApp50 $st; return }
+            $verManual = $st.Manual.Text.Trim()
+            if ($verManual -notmatch '^\d+\.\d+\.\d+\.\d+$') { & $Script:ManualInvalidoApp50 $st; return }
             $sel = $st.Arquivos[$st.Lista.SelectedIndex]
-            $verManual = "5.0.$v"
             & $Script:EscolheApp50 $this $verManual $sel "$($sel.Arquivo) v$verManual"
         })
     [void]$Pai.Controls.Add($btnMan50)
+    # QR code do APK na versao digitada
+    $btnManQr50 = & $novoBotaoLink '247,181'
+    $btnManQr50.Text = "QR"; $btnManQr50.Size = '38,24'
+    $btnManQr50.Add_Click({
+            $st = $this.Parent.Tag
+            $verManual = $st.Manual.Text.Trim()
+            if ($verManual -notmatch '^\d+\.\d+\.\d+\.\d+$') { & $Script:ManualInvalidoApp50 $st; return }
+            & $Script:QrApp50 $st $verManual
+        })
     # Copiar o link da versao digitada (o tipo de arquivo vem da lista de cima)
     $btnManLink50 = & $novoBotaoLink '291,181'
     $btnManLink50.Add_Click({
             $st = $this.Parent.Tag
             $v = $st.Manual.Text.Trim()
-            if ($v -notmatch '^\d+\.\d+$') { & $Script:ManualInvalidoApp50 $st; return }
+            if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$') { & $Script:ManualInvalidoApp50 $st; return }
             $sel = $st.Arquivos[$st.Lista.SelectedIndex]
-            & $Script:CopiaLinkApp50 $this (Get-UrlApp50 $st.App "5.0.$v" $sel.Arquivo) "$($sel.Arquivo) v5.0.$v (versão manual)"
+            & $Script:CopiaLinkApp50 $this (Get-UrlApp50 $st.App $v $sel.Arquivo) "$($sel.Arquivo) v$v (versão manual)"
         })
     $lblNota50 = New-Object System.Windows.Forms.Label
     $lblNota50.Text = "A versão manual baixa o tipo de arquivo escolhido na lista."
@@ -23371,19 +23501,20 @@ function Add-PaginaApp50 {
     $sep502.Location = '20,232'; $sep502.AutoSize = $true; $sep502.ForeColor = 'Gray'
     [void]$Pai.Controls.Add($sep502)
     $lblDest50 = New-Object System.Windows.Forms.Label
-    $lblDest50.Text = "Instalador e executável abrem sozinhos depois de baixar.`r`nO APK (Android) só baixa e abre a pasta."
+    $lblDest50.Text = "Instalador e executável abrem sozinhos; o APK só baixa e abre a pasta.`r`nQR CODE (só APK): o celular ou tablet lê e baixa direto."
     $lblDest50.Location = '20,256'; $lblDest50.AutoSize = $true; $lblDest50.ForeColor = [System.Drawing.Color]::Gray; $lblDest50.Font = New-Object System.Drawing.Font("Segoe UI", 8)
     [void]$Pai.Controls.Add($lblDest50)
 
-    $Pai.Tag = @{ App = $App; Arquivos = $arquivos; Lista = $cb50; Manual = $txtMan50; FimVersao = $fimVersao }
+    $Pai.Tag = @{ App = $App; Arquivos = $arquivos; Lista = $cb50; Manual = $txtMan50; BotaoQr = $btnQr50 }
 }
 
 function Open-Selector {
     param($Type, $Button)
-    # Apps da linha 5.0 deste botao (abas); o KDS so tem a 5.0 e abre direto nela, sem a lista de ZIP
+    # Apps da linha 5.x deste botao (abas); o KDS so tem a 5.x e abre direto nela, sem a lista de ZIP;
+    # os Paineis (Chamada e Entregadores) tambem nao tem ZIP, mas sao dois apps: abrem em duas abas
     $apps50 = @(Get-Apps50 $Type)
     $soApps50 = ($apps50.Count -gt 0 -and @(Get-VersoesSelector $Type).Count -eq 0)
-    $height = if ($Type -eq "PDV") { 415 } elseif ($soApps50) { 345 } elseif ($apps50.Count -gt 0) { 380 } elseif ($Type -eq "LinkXMenu") { 380 } else { 220 }
+    $height = if ($Type -eq "PDV") { 415 } elseif ($soApps50 -and $apps50.Count -eq 1) { 345 } elseif ($apps50.Count -gt 0) { 380 } elseif ($Type -eq "LinkXMenu") { 380 } else { 220 }
 
     $fSel = New-Object System.Windows.Forms.Form
     $fSel.Text = "Versoes - $Type"; $fSel.Size = "400,$height"; $fSel.StartPosition = 'CenterParent'
@@ -23551,7 +23682,7 @@ function Open-Selector {
     # Nao mexe nas pastas dos programas (sem atualizar C:\netcontroll\NetPDV).
     if ($apps50.Count -gt 0) {
         $corFundoAba = [System.Drawing.Color]::FromArgb(30, 30, 30)
-        if ($soApps50) {
+        if ($soApps50 -and $apps50.Count -eq 1) {
             $fSel.Controls.Clear()
             $pnl50 = New-Object System.Windows.Forms.Panel
             $pnl50.Dock = 'Fill'; $pnl50.BackColor = $corFundoAba; $pnl50.ForeColor = 'White'
@@ -23566,7 +23697,8 @@ function Open-Selector {
             $tabs.DrawMode = 'OwnerDrawFixed'
             $tabs.SizeMode = 'Fixed'
             # Tres abas (Totem) tem que caber na largura da janela sem as setinhas de rolar
-            $tabs.ItemSize = New-Object System.Drawing.Size([Math]::Min(130, [int][Math]::Floor(($fSel.ClientSize.Width - 8) / (1 + $apps50.Count))), 28)
+            $qtdAbas = $apps50.Count + $(if ($soApps50) { 0 } else { 1 })
+            $tabs.ItemSize = New-Object System.Drawing.Size([Math]::Min(130, [int][Math]::Floor(($fSel.ClientSize.Width - 8) / $qtdAbas)), 28)
             $tabs.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
             $tabs.Add_DrawItem({
                     param($s, $e)
@@ -23577,12 +23709,18 @@ function Open-Selector {
                     $br.Dispose()
                     [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.TabPages[$e.Index].Text, $s.Font, $e.Bounds, [System.Drawing.Color]::White, [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter')
                 })
-            # A primeira aba e tudo o que ja estava montado na janela (as versoes em ZIP), sem mudar nada
-            $pgZip = New-Object System.Windows.Forms.TabPage
-            $pgZip.Text = switch ($Type) { "PDV" { "Versão 1.3" } "Totem" { "Versão 1.0" } "Tablet" { "Versão 1.1" } default { "Versões ZIP" } }
-            $pgZip.UseVisualStyleBackColor = $false; $pgZip.BackColor = $corFundoAba; $pgZip.ForeColor = 'White'
-            foreach ($ctl in @($fSel.Controls | ForEach-Object { $_ })) { $fSel.Controls.Remove($ctl); [void]$pgZip.Controls.Add($ctl) }
-            [void]$tabs.TabPages.Add($pgZip)
+            if ($soApps50) {
+                # Sem versoes em ZIP (Paineis): so as abas dos apps
+                $fSel.Controls.Clear()
+            }
+            else {
+                # A primeira aba e tudo o que ja estava montado na janela (as versoes em ZIP), sem mudar nada
+                $pgZip = New-Object System.Windows.Forms.TabPage
+                $pgZip.Text = switch ($Type) { "PDV" { "Versão 1.3" } "Totem" { "Versão 1.0" } "Tablet" { "Versão 1.1" } default { "Versões ZIP" } }
+                $pgZip.UseVisualStyleBackColor = $false; $pgZip.BackColor = $corFundoAba; $pgZip.ForeColor = 'White'
+                foreach ($ctl in @($fSel.Controls | ForEach-Object { $_ })) { $fSel.Controls.Remove($ctl); [void]$pgZip.Controls.Add($ctl) }
+                [void]$tabs.TabPages.Add($pgZip)
+            }
             foreach ($app50 in $apps50) {
                 $pgApp = New-Object System.Windows.Forms.TabPage
                 $pgApp.Text = $app50.Aba
@@ -24196,7 +24334,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.02"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.03"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -24888,14 +25026,14 @@ function Show-MenuLinksVersoes {
         $semLink = $menuV.Items.Add("Versões em ZIP: sem link para repassar (ficam no repositório interno do preparador)")
         $semLink.Enabled = $false
     }
-    # Linha 5.0 (site da NetControll): esses links podem ser repassados
+    # Linha 5.x (site da NetControll): esses links podem ser repassados
     foreach ($app50 in $apps50) {
         if ($menuV.Items.Count -gt 0) { [void]$menuV.Items.Add("-") }
-        $cab50 = $menuV.Items.Add("Copiar o link - $($app50.Nome) $($app50.Versao):")
+        $cab50 = $menuV.Items.Add("Copiar o link - $($app50.Nome) ($(@($app50.Versoes) -join ' e ')):")
         $cab50.Enabled = $false
         foreach ($arq50 in @(Get-ArquivosApp50 $app50)) {
-            $mi5 = $menuV.Items.Add("$($app50.Nome) 5.0: $($arq50.Arquivo) (v$($app50.Versao))")
-            $mi5.Tag = @{ Url = (Get-UrlApp50 $app50 $app50.Versao $arq50.Arquivo); Nome = "$($app50.Nome) 5.0 $($arq50.Arquivo)"; Botao = $Botao }
+            $mi5 = $menuV.Items.Add("$($app50.Nome): $($arq50.Arquivo) (v$($arq50.Versao))")
+            $mi5.Tag = @{ Url = (Get-UrlApp50 $app50 $arq50.Versao $arq50.Arquivo); Nome = "$($app50.Nome) $($arq50.Arquivo) v$($arq50.Versao)"; Botao = $Botao }
             $mi5.Add_Click({ [void](Copy-LinkDoBotao $this.Tag.Url $this.Tag.Nome $this.Tag.Botao) })
         }
     }
@@ -25068,16 +25206,17 @@ Add-Btn "TOTVS: desativar ou desinstalar" "" "TOTVS" "" -Color ([System.Drawing.
 
 Add-Title "PROGRAMAS NETCONTROLL"
 Add-Btn "Concentrador (Instalador)" "" "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe" "Concentrador.exe" -Color $colorBlue -Help "Instalador automático do Concentrador XMenu."
-Add-Btn "Concentrador (ZIP)" "" "" "" $true "Concentrador" -Help "Permite escolher uma versão específica do Concentrador em arquivo ZIP."
+Add-Btn "Concentrador (ZIP)" "" "" "" $true "Concentrador" -Help "Permite escolher uma versão específica do Concentrador em arquivo ZIP. Na 5.4.0.0, 5.0.0.18 e 1.3.68.0 o AjustesInstalacao.exe baixa junto e vai para a pasta extraída."
 Add-Btn "NetPDV (Instalador)" "" "https://netcontroll.com.br/util/instaladores/netpdv/1.3/55/0/NetPDV.exe" "NetPDV.exe" -Color $colorBlue -Help "Instalador padrão do NetPDV"
-Add-Btn "NetPDV (ZIP)" "" "" "" $true "PDV" -Help "Menu para baixar versões específicas ou manuais do NetPDV."
+Add-Btn "NetPDV (ZIP)" "" "" "" $true "PDV" -Help "Menu para baixar versões específicas ou manuais do NetPDV. Na aba Versão 5.x: instalador, executável e APK da 5.4.0.0 e da 5.0.0.18, versão manual digitada inteira (ex.: 5.4.1.0) e QR CODE do APK."
 Add-Btn "Link XMenu (Instalador)" "" "https://netcontroll.com.br/util/instaladores/LinkXMenu/10/11/LinkXMenu.exe" "LinkXMenu.exe" -Color $colorBlue -Help "Instalador do Link XMenu"
 Add-Btn "Link XMenu (ZIP)" "" "" "" $true "LinkXMenu" -Help "Menu para baixar versões específicas do Link XMenu."
 Add-Btn "XBot" "" "https://aws.netcontroll.com.br/XBotClient/setup.exe" "XBotSetup.exe" -Color $colorBlue -Help "Instalador do bot de auto-atendimento"
 Add-Btn "XTag Client 2.0" "" "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe" "XTagSetup.exe" -Color $colorBlue -Help "Instalador Xtag"
-Add-Btn "Cardápio Tablet (ZIP)" "" "" "" $true "Tablet" -Help "Versões compactadas para Cardápio Digital em Tablets. Na aba Versão 5.0: instalador, executável e APK do Cardápio Tablet 5.0, com copiar link e versão manual."
-Add-Btn "Totem Auto-Atendimento (ZIP)" "" "" "" $true "Totem" -Help "Versões compactadas para o sistema de Totem (Auto-atendimento). Nas abas Totem 5.0 e Pesável 5.0 (Totem Pesável, com balança): instalador, executável e APK, com copiar link e versão manual."
-Add-Btn "KDS Monitor (5.0)" "" "" "" $true "KDS" -Help "KDS Monitor 5.0 (monitor da cozinha): instalador, executável ou APK (Android), com copiar link e versão manual. O instalador e o executável abrem sozinhos; o APK só baixa e abre a pasta."
+Add-Btn "Cardápio Tablet (ZIP)" "" "" "" $true "Tablet" -Help "Versões compactadas para Cardápio Digital em Tablets. Na aba Versão 5.x: instalador, executável e APK do Cardápio Tablet 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE do APK."
+Add-Btn "Totem Auto-Atendimento (ZIP)" "" "" "" $true "Totem" -Help "Versões compactadas para o sistema de Totem (Auto-atendimento). Nas abas Totem 5.x e Pesável 5.x (Totem Pesável, com balança): instalador, executável e APK da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE do APK."
+Add-Btn "KDS Monitor (5.x)" "" "" "" $true "KDS" -Help "KDS Monitor 5.x (monitor da cozinha): instalador, executável ou APK (Android) da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE do APK. O instalador e o executável abrem sozinhos; o APK só baixa e abre a pasta."
+Add-Btn "Painel de Chamada e Entregadores (5.x)" "" "" "" $true "Paineis" -Help "Painel de Chamada e Painel Entregadores 5.4.0.0 (uma aba cada): instalador, executável ou APK (Android), com copiar link, versão manual e QR CODE do APK."
 
 Add-Title "EXTERNOS"
 
@@ -25383,7 +25522,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.02 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.03 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25396,7 +25535,12 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.02"
+Log-Message "LOG" "NOVO NA v6.03"
+Log-Message "SUCESSO" "  Programas NetControll: apps na 5.4.0.0 e na 5.0.0.18 (NetPDV, Totem, Totem Pesável, Cardápio Tablet e KDS); as outras 5.0 saíram da lista"
+Log-Message "SUCESSO" "  Programas NetControll: novo botão Painel de Chamada e Entregadores (5.x), com instalador, executável e APK da 5.4.0.0"
+Log-Message "SUCESSO" "  Programas NetControll: versão manual dos apps 5.x digitada inteira (ex.: 5.4.1.0 para o NetPDV 5.4.X.0)"
+Log-Message "SUCESSO" "  Programas NetControll: botão QR CODE no APK, para baixar direto pelo celular ou tablet (dá para copiar a imagem)"
+Log-Message "SUCESSO" "  Concentrador (ZIP): versões 5.4.0.0 e 5.0.0.18, com o AjustesInstalacao.exe baixado junto"
 Log-Message "SUCESSO" "  Suporte: novo botão Corrigir XBot (erro WebView2), para o erro WebView2 creation failed (0x8007139F) ao abrir o XBot: fecha o XBot e o WebView2 e renomeia a pasta de cache do XBot como backup; o XBot cria uma limpa ao abrir"
 Log-Message "SUCESSO" "  Suporte: a grade dos botões voltou a alinhar por cor (um espaço vazio depois do grupo amarelo empurrava os grupos de baixo)"
 Log-Message "SUCESSO" "  TOTVS: novo botão em Banco de Dados que acha os serviços e programas da TOTVS (Food Service, PDV, DocFiscAll); para e desativa os serviços (com volta pelo REATIVAR) ou desinstala os programas, sem mexer no SQL nem nos bancos"
