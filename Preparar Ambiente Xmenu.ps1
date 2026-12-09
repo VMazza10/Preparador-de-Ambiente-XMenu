@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.04
+# PREPARADOR XMENU v6.05
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -24368,7 +24368,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.04"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.05"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -25556,7 +25556,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.04 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.05 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25569,7 +25569,9 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.04"
+Log-Message "LOG" "NOVO NA v6.05"
+Log-Message "SUCESSO" "  Externos: o botão Driver PIN Pad Gertec (3.0.0.4) voltou a baixar (o site antigo da Gertec saiu do ar); agora vem de uma cópia do instalador oficial, assinado pela Gertec, guardada no GitHub do Preparador"
+Log-Message "SUCESSO" "  Drivers: saiu o Gertec G250 / G250W Utility 1.1.1.0, que não existe mais para download (o driver da G250 continua)"
 Log-Message "SUCESSO" "  QR CODE em todos os links de download: instalador, executável e APK dos apps 5.x, ZIP do NetPDV e do Link XMenu (lista e versão manual) e Concentrador do site da NetControll; link do repositório interno nunca vira QR"
 Log-Message "SUCESSO" "  Programas NetControll: apps na 5.4.0.0 e na 5.0.0.18 (NetPDV, Totem, Totem Pesável, Cardápio Tablet e KDS); as outras 5.0 saíram da lista"
 Log-Message "SUCESSO" "  Programas NetControll: novo botão Painel de Chamada e Entregadores (5.x), com instalador, executável e APK da 5.4.0.0"
