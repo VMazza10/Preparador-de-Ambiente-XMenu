@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.08
+# PREPARADOR XMENU v6.09
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -13890,38 +13890,67 @@ function Show-LiberarMemoria {
 # devolve so um ponteiro de texto de ~130 bytes, nao o instalador. O binario de
 # verdade sai por "media.githubusercontent.com/media/".
 # -----------------------------------------------------------------------------
-$Script:TefHubReserva = "https://media.githubusercontent.com/media/ElginDeveloperCommunity/ElginTEFHUB/master/ELGIN%20TEF%20HUB/Instaladores%20Windows/86Elgin%20TEFHUB-v05.09.00.exe"
+# Versao de reserva: usada quando o GitHub nao responde. Conferida em 10/12/2026.
+# Em 08/12/2026 a Elgin trocou o nome do arquivo de "86Elgin TEFHUB-v..." para
+# "86_Elgin TEFHUB-v..." e apagou a 05.09.00 - por isso a busca agora aceita
+# qualquer nome que comece com 86 e termine em vX.Y.Z.exe.
+$Script:TefHubReservaVersao = "06.02.01"
+$Script:TefHubReservaNome = "86_Elgin TEFHUB-v06.02.01.exe"
+$Script:TefHubReserva = "https://media.githubusercontent.com/media/ElginDeveloperCommunity/ElginTEFHUB/master/ELGIN%20TEF%20HUB/Instaladores%20Windows/86_Elgin%20TEFHUB-v06.02.01.exe"
 $Script:TefHubPagina = "https://github.com/ElginDeveloperCommunity/ElginTEFHUB/tree/master/ELGIN%20TEF%20HUB/Instaladores%20Windows"
 
+function Select-TefHubMaisNovo {
+    # Recebe os nomes dos arquivos da pasta e devolve o x86 mais novo (ou $null).
+    # "86..." = 32 bits (x86), que e a versao que usamos. "64..." e x64.
+    param([string[]]$Nomes)
+    $x86 = @($Nomes | Where-Object { $_ -match '^86[^\\/]*v\d+\.\d+\.\d+\.exe$' } | Select-Object -Unique)
+    if ($x86.Count -eq 0) { return $null }
+
+    $maisNovo = $x86 | Sort-Object {
+        if ($_ -match 'v(\d+)\.(\d+)\.(\d+)\.exe$') { [version]"$($matches[1]).$($matches[2]).$($matches[3])" }
+        else { [version]"0.0.0" }
+    } -Descending | Select-Object -First 1
+
+    $versao = if ($maisNovo -match 'v([\d\.]+)\.exe$') { $matches[1] } else { "desconhecida" }
+    return [PSCustomObject]@{
+        Versao  = $versao
+        Nome    = $maisNovo
+        Url     = "https://media.githubusercontent.com/media/ElginDeveloperCommunity/ElginTEFHUB/master/ELGIN%20TEF%20HUB/Instaladores%20Windows/" + [uri]::EscapeDataString($maisNovo)
+        Arquivo = "Elgin_TEFHUB_x86_v$versao.exe"
+    }
+}
+
 function Get-TefHubUltimaVersao {
-    $api = "https://api.github.com/repos/ElginDeveloperCommunity/ElginTEFHUB/contents/ELGIN%20TEF%20HUB/Instaladores%20Windows"
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
+    $headers = @{ "User-Agent" = "XMenu-Preparador" }
+
+    # 1) API do GitHub (rapida, mas limitada a 60 consultas por hora por IP -
+    #    numa loja com varios PCs no mesmo IP isso estoura facil).
     try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $itens = Invoke-RestMethod -Uri $api -Headers @{ "User-Agent" = "XMenu-Preparador" } -TimeoutSec 25
+        $api = "https://api.github.com/repos/ElginDeveloperCommunity/ElginTEFHUB/contents/ELGIN%20TEF%20HUB/Instaladores%20Windows"
+        $itens = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 25
+        $nomes = @($itens | Where-Object { $_.type -eq 'file' } | ForEach-Object { "$($_.name)" })
+        $info = Select-TefHubMaisNovo $nomes
+        if ($null -ne $info) { return $info }
+        Log-Message "AVISO" "GitHub da Elgin respondeu, mas nao achei o instalador x86 na lista: $($nomes -join ', ')"
+    }
+    catch {
+        Log-Message "AVISO" "API do GitHub da Elgin nao respondeu ($($_.Exception.Message)). Tentando pela pagina da pasta..."
+    }
 
-        # "86..." = 32 bits (x86), que e a versao que usamos. "64..." e x64.
-        $x86 = @($itens | Where-Object { $_.type -eq 'file' -and $_.name -match '^86Elgin.*\.exe$' })
-        if ($x86.Count -eq 0) { return $null }
-
-        $maisNovo = $x86 | Sort-Object {
-            if ($_.name -match 'v(\d+)\.(\d+)\.(\d+)') { [version]"$($matches[1]).$($matches[2]).$($matches[3])" }
-            else { [version]"0.0.0" }
-        } -Descending | Select-Object -First 1
-
-        $versao = if ($maisNovo.name -match 'v([\d\.]+)\.exe$') { $matches[1] } else { "desconhecida" }
-        $caminho = (($maisNovo.path -split '/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
-
-        return [PSCustomObject]@{
-            Versao  = $versao
-            Nome    = $maisNovo.name
-            Url     = "https://media.githubusercontent.com/media/ElginDeveloperCommunity/ElginTEFHUB/master/$caminho"
-            Arquivo = "Elgin_TEFHUB_x86_v$versao.exe"
-        }
+    # 2) Pagina normal da pasta no GitHub (nao conta no limite da API).
+    #    Procura no HTML qualquer nome "86...vX.Y.Z.exe".
+    try {
+        $html = (Invoke-WebRequest -Uri $Script:TefHubPagina -Headers $headers -UseBasicParsing -TimeoutSec 25).Content
+        $nomes = @([regex]::Matches($html, '(?<![\w%])86[^"<>/\\]{0,80}?v\d+\.\d+\.\d+\.exe') | ForEach-Object { [uri]::UnescapeDataString($_.Value) })
+        $info = Select-TefHubMaisNovo $nomes
+        if ($null -ne $info) { return $info }
+        Log-Message "ERRO" "A pagina da Elgin abriu, mas nao achei o instalador x86 do TEF HUB nela."
     }
     catch {
         Log-Message "ERRO" "Nao consegui consultar o GitHub da Elgin: $($_.Exception.Message)"
-        return $null
     }
+    return $null
 }
 
 function Install-TefHub {
@@ -13940,8 +13969,8 @@ function Install-TefHub {
     if ($null -eq $info) {
         $r = [System.Windows.Forms.MessageBox]::Show(
             "Nao consegui verificar a versao mais recente no GitHub da Elgin.`n`n" +
-            "Pode ser falta de internet ou limite de consultas do GitHub.`n`n" +
-            "SIM  = baixar a versao de reserva (05.09.00)`n" +
+            "Pode ser falta de internet ou o GitHub fora do ar.`n`n" +
+            "SIM  = baixar a versao de reserva ($($Script:TefHubReservaVersao))`n" +
             "NAO  = abrir a pasta da Elgin no navegador",
             "TEF HUB", [System.Windows.Forms.MessageBoxButtons]::YesNoCancel, [System.Windows.Forms.MessageBoxIcon]::Warning)
         if ($r -eq [System.Windows.Forms.DialogResult]::No) {
@@ -13950,8 +13979,8 @@ function Install-TefHub {
             return
         }
         if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { return }
-        Start-Download $Script:TefHubReserva "Elgin_TEFHUB_x86_v05.09.00.exe" $Button
-        $nomeAlvo = "86Elgin TEFHUB-v05.09.00.exe"
+        Start-Download $Script:TefHubReserva "Elgin_TEFHUB_x86_v$($Script:TefHubReservaVersao).exe" $Button
+        $nomeAlvo = $Script:TefHubReservaNome
     }
     else {
         Log-Message "INFO" "TEF HUB x86 no GitHub da Elgin: versao $($info.Versao)  ($($info.Nome))"
@@ -24901,7 +24930,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.08"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.09"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26090,7 +26119,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.08 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.09 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26103,7 +26132,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.08"
+Log-Message "LOG" "NOVO NA v6.09"
+Log-Message "SUCESSO" "  Externos: o botão TEF HUB voltou a achar a versão mais nova da Elgin (ela mudou o nome do arquivo); se o GitHub limitar as consultas, procura pela página da pasta, e a versão de reserva agora é a 06.02.01"
 Log-Message "SUCESSO" "  Totem (ZIP): nova aba Ambiente, que prepara o Windows para o totem sem criar o atalho do Chrome: fundo em pé, ícones grandes para o toque, tira o atalho antigo do totem no Chrome da Inicialização e põe o programa do totem (exe) para abrir com o Windows (acha sozinho ou você escolhe)"
 Log-Message "SUCESSO" "  Banco: Diagnóstico mostra quando o banco está em Usuário Único (SINGLE_USER) ou Acesso Restrito e quem está conectado; novo botão LIBERAR BANCO derruba essas conexões e volta para vários usuários (pede confirmação)"
 Log-Message "SUCESSO" "  Trocar Banco: quando a troca é bloqueada por falha de logon e o banco está em Usuário Único, mostra a causa e quem está conectado, com opção de liberar o banco ali mesmo"
