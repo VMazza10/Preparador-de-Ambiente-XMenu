@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.07
+# PREPARADOR XMENU v6.08
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -22407,6 +22407,129 @@ function Set-IconesGrandesAreaTrabalho {
     if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }
 }
 
+function Find-TotemExe {
+    # Programa do totem 5.x (exe), para abrir com o Windows: primeiro o que esta aberto agora (caminho certo); senao,
+    # procura nas pastas de costume (C:\XMenu, C:\Netcontroll e pastas NetControll/XMenu/Totem dos Program Files e do
+    # AppData) e, por ultimo, na pasta Arquivos Xmenu, onde o Preparador baixa o executavel. "" se nao achar: o tecnico
+    # escolhe na aba Ambiente.
+    $nomes = @("AutoAtendimento", "AutoAtendimentoBalanca", "Totem")
+    foreach ($n in $nomes) {
+        foreach ($p in @(Get-Process -Name $n -ErrorAction SilentlyContinue)) {
+            try { if ("$($p.Path)" -ne "" -and (Test-Path -LiteralPath $p.Path)) { return $p.Path } } catch {}
+        }
+    }
+    $pastas = @("C:\XMenu", "C:\Netcontroll")
+    foreach ($raiz in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, (Join-Path $env:LOCALAPPDATA "Programs"))) {
+        if ("$raiz" -eq "" -or -not (Test-Path -LiteralPath $raiz)) { continue }
+        $pastas += @(Get-ChildItem -LiteralPath $raiz -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '(?i)netcontroll|xmenu|totem|autoatendimento' } | ForEach-Object { $_.FullName })
+    }
+    if ("$Script:DownloadFolder" -ne "") { $pastas += $Script:DownloadFolder }
+    foreach ($pasta in $pastas) {
+        if ("$pasta" -eq "" -or -not (Test-Path -LiteralPath $pasta)) { continue }
+        foreach ($n in $nomes) {
+            $achado = @(Get-ChildItem -LiteralPath $pasta -Filter "$n.exe" -File -Recurse -Depth 3 -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)[0]
+            if ($null -ne $achado) { return $achado.FullName }
+        }
+    }
+    return ""
+}
+
+function Get-PastasInicializarTotem {
+    # Pastas Inicializar onde um totem antigo pode estar: do usuario logado, de todos os usuarios e do Preparador
+    return @(@((Get-PastaInicializarUsuario), [Environment]::GetFolderPath('CommonStartup'), [Environment]::GetFolderPath('Startup')) | Where-Object { "$_" -ne "" } | Select-Object -Unique)
+}
+
+function Invoke-PrepararAmbienteTotem {
+    # Ambiente do totem (tela vertical, toque). Usado pelo Totem Chrome (Criar Atalho), so com fundo e icones, e pela
+    # aba Ambiente do Totem (ZIP), que nao cria o atalho do Chrome (o totem 5.x abre pelo proprio exe) e ainda pode:
+    #  -TirarChromeInicializar: o atalho antigo do totem no Chrome sai das pastas Inicializar (guardado em Arquivos
+    #   Xmenu\Inicializar antigo), para o Chrome e o exe nao abrirem juntos;
+    #  -ExeInicializar: cria "Totem XMenu (programa).lnk" na pasta Inicializar do usuario logado, chamando o exe. Se
+    #   o exe ja abre com o Windows por outro caminho (Inicializar ou registro Run), nao cria outro.
+    # Depois o fundo do totem (imagem em pe) e por ultimo os icones grandes (reinicia o Explorer). Falhar num passo
+    # nao impede os outros. Devolve @{ Fundo; Icones; Chrome; Exe; Linhas; Ok }: cada passo $true, $false ou $null
+    # (nao pedido); Linhas = o que aconteceu, para a mensagem.
+    param([switch]$SemFundo, [switch]$SemIcones, [switch]$TirarChromeInicializar, [string]$ExeInicializar = "", [string]$Origem = "Totem")
+    $res = @{ Fundo = $null; Icones = $null; Chrome = $null; Exe = $null; Linhas = @(); Ok = $true }
+    $falhou = { param([string]$Texto) $res.Ok = $false; $res.Linhas += $Texto }
+
+    if ($TirarChromeInicializar) {
+        try {
+            $antigos = @(Find-InicializacoesNetStart -Pastas (Get-PastasInicializarTotem) -ChavesRun @() -Padrao '(?i)--kiosk|AbrirTotem')
+            if ($antigos.Count -eq 0) {
+                $res.Linhas += "Nenhum atalho do totem no Chrome na Inicialização."
+                Log-Message "INFO" "${Origem}: nenhum atalho do totem no Chrome nas pastas Inicializar"
+            }
+            else {
+                $guarda = Join-Path $Script:DownloadFolder ("Inicializar antigo\" + (Get-Date).ToString("yyyy-MM-dd HH'h'mm'm'ss"))
+                New-Item -ItemType Directory -Path $guarda -Force | Out-Null
+                foreach ($velho in $antigos) {
+                    Move-Item -LiteralPath $velho -Destination (Join-Path $guarda (Split-Path $velho -Leaf)) -Force -ErrorAction Stop
+                    Log-Message "SUCESSO" "${Origem}: $velho saiu da pasta Inicializar (guardado em $guarda)"
+                }
+                $res.Linhas += "Atalho do totem no Chrome saiu da Inicialização ($($antigos.Count); guardado em Arquivos Xmenu\Inicializar antigo)."
+            }
+            $res.Chrome = $true
+        }
+        catch {
+            $res.Chrome = $false
+            Log-Message "ERRO" "${Origem}: não consegui tirar o atalho do Chrome da Inicialização - $($_.Exception.Message)"
+            & $falhou "Não consegui tirar o atalho do Chrome da Inicialização (veja o Log)."
+        }
+    }
+
+    if ($ExeInicializar -ne "") {
+        try {
+            if (-not (Test-Path -LiteralPath $ExeInicializar -PathType Leaf)) { throw "programa não encontrado: $ExeInicializar" }
+            $pastaIni = Get-PastaInicializarUsuario
+            $lnkExe = Join-Path $pastaIni "Totem XMenu (programa).lnk"
+            $chavesRun = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
+            $jaAbre = @(Find-InicializacoesNetStart -Pastas (Get-PastasInicializarTotem) -ChavesRun $chavesRun -Ignorar $lnkExe -Padrao ([regex]::Escape((Split-Path $ExeInicializar -Leaf))))
+            if ($jaAbre.Count -gt 0) {
+                $res.Linhas += "O programa do totem já abre com o Windows por: $($jaAbre -join '; ') (não criei outro)."
+                Log-Message "INFO" "${Origem}: o programa do totem já abre com o Windows ($($jaAbre -join '; ')); não criei outro"
+            }
+            else {
+                if (-not (Test-Path -LiteralPath $pastaIni)) { New-Item -ItemType Directory -Path $pastaIni -Force | Out-Null }
+                $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut($lnkExe)
+                $lnk.TargetPath = $ExeInicializar
+                $lnk.WorkingDirectory = Split-Path -Parent $ExeInicializar
+                $lnk.WindowStyle = 1
+                $lnk.IconLocation = "$ExeInicializar,0"
+                $lnk.Save()
+                if (-not (Test-Path -LiteralPath $lnkExe)) { throw "o atalho não foi gravado em $pastaIni" }
+                $res.Linhas += "O programa do totem abre sozinho quando o Windows inicia ($(Split-Path $ExeInicializar -Leaf))."
+                Log-Message "SUCESSO" "${Origem}: $ExeInicializar abre com o Windows ($lnkExe)"
+            }
+            $res.Exe = $true
+        }
+        catch {
+            $res.Exe = $false
+            Log-Message "ERRO" "${Origem}: não consegui pôr o programa do totem para abrir com o Windows - $($_.Exception.Message)"
+            & $falhou "Não consegui pôr o programa do totem para abrir com o Windows (veja o Log)."
+        }
+    }
+
+    if (-not $SemFundo) {
+        $res.Fundo = $(if (Set-PapelDeParede -Url "$Script:RepoBase/Fundos/totem.png" -Arquivo "fundo-totem.png") { $true } else { $false })
+        if ($res.Fundo) { $res.Linhas += "Fundo do totem aplicado." } else { & $falhou "Não consegui colocar o fundo do totem (veja o Log)." }
+    }
+    if (-not $SemIcones) {
+        try {
+            Set-IconesGrandesAreaTrabalho
+            $res.Icones = $true
+            $res.Linhas += "Ícones da Área de Trabalho em tamanho grande."
+            Log-Message "SUCESSO" "${Origem}: ícones da Área de Trabalho em tamanho grande (Explorer reiniciado)"
+        }
+        catch {
+            $res.Icones = $false
+            Log-Message "ERRO" "${Origem}: não consegui aumentar os ícones da Área de Trabalho - $($_.Exception.Message)"
+            & $falhou "Não consegui aumentar os ícones (veja o Log)."
+        }
+    }
+    return $res
+}
+
 function Show-TotemChrome {
     # Botao Totem Chrome (Criar Atalho): pede o IP do servidor, confere se o totem responde e cria o atalho
     param($Button)
@@ -22549,16 +22672,10 @@ function Show-TotemChrome {
         $info = New-TotemChromeAtalho -Endereco $dadosTc.Url -Chrome $chrome -Inicializar:$dadosTc.Inicializar
         Log-Message "SUCESSO" "Totem Chrome: atalho criado para $($dadosTc.Url -replace '^(?i)https?://', '') em $($info.Atalhos -join '; ') (chama o Chrome direto; o IP fica no Destino do atalho)"
         if ($info.Destino.Length -gt 259) { Log-Message "INFO" "Totem Chrome: o Destino do atalho ficou com $($info.Destino.Length) caracteres; as Propriedades do Windows só deixam editar até 259" }
-        # Fundo do totem: imagem em pe, para a tela vertical (falhar aqui nao desfaz o atalho)
-        $fundoTotem = Set-PapelDeParede -Url "$Script:RepoBase/Fundos/totem.png" -Arquivo "fundo-totem.png"
-        # Icones grandes para o toque (reinicia o Explorer)
-        $iconesTotem = $false
-        try {
-            Set-IconesGrandesAreaTrabalho
-            $iconesTotem = $true
-            Log-Message "SUCESSO" "Totem Chrome: ícones da Área de Trabalho em tamanho grande (Explorer reiniciado)"
-        }
-        catch { Log-Message "ERRO" "Totem Chrome: não consegui aumentar os ícones da Área de Trabalho - $($_.Exception.Message)" }
+        # Fundo do totem (imagem em pe) e icones grandes para o toque; falhar aqui nao desfaz o atalho
+        $ambTotem = Invoke-PrepararAmbienteTotem -Origem "Totem Chrome"
+        $fundoTotem = $ambTotem.Fundo
+        $iconesTotem = $ambTotem.Icones
         if ($null -ne $Button) { Set-ButtonDone -Button $Button -Label "ATALHO CRIADO" }
         $txtFundoTotem = $(if ($fundoTotem) { "`r`nFundo do totem aplicado." } else { "`r`nNão consegui colocar o fundo do totem (veja o Log)." })
         $txtIconesTotem = $(if ($iconesTotem) { "`r`nÍcones da Área de Trabalho em tamanho grande." } else { "`r`nNão consegui aumentar os ícones (veja o Log)." })
@@ -23790,13 +23907,129 @@ function Add-PaginaApp50 {
     $Pai.Tag = @{ App = $App; Arquivos = $arquivos; Lista = $cb50; Manual = $txtMan50 }
 }
 
+function Add-PaginaAmbienteTotem {
+    # Aba Ambiente do Totem (ZIP): prepara o Windows para o totem sem criar o atalho do Chrome, que o totem 5.x (exe)
+    # dispensa: fundo em pe, icones grandes, tira o atalho antigo do Chrome da Inicializacao e poe o exe do totem para
+    # abrir com o Windows (achado sozinho por Find-TotemExe ou escolhido). O estado fica no Tag da pagina (os cliques
+    # rodam depois que esta funcao ja terminou).
+    param($Pai)
+    $lblAmb = New-Object System.Windows.Forms.Label; $lblAmb.Text = "Preparar o ambiente do totem (sem atalho)"; $lblAmb.Location = '20,16'; $lblAmb.AutoSize = $true
+    $lblAmb.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
+    [void]$Pai.Controls.Add($lblAmb)
+    $lblExpAmb = New-Object System.Windows.Forms.Label
+    $lblExpAmb.Text = "Ajusta o Windows deste PC para o totem (tela em pé, toque), sem criar o atalho do totem no Chrome."
+    $lblExpAmb.Location = '20,40'; $lblExpAmb.Size = '340,32'; $lblExpAmb.ForeColor = [System.Drawing.Color]::Gray
+    $lblExpAmb.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    [void]$Pai.Controls.Add($lblExpAmb)
+    $novoChk = {
+        param([string]$Texto, [string]$Pos)
+        $c = New-Object System.Windows.Forms.CheckBox
+        $c.Text = $Texto; $c.Location = $Pos; $c.Size = '340,22'; $c.Checked = $true; $c.Cursor = 'Hand'
+        $c.ForeColor = 'White'; $c.BackColor = [System.Drawing.Color]::Transparent
+        $c.Font = New-Object System.Drawing.Font("Segoe UI", 9)
+        [void]$Pai.Controls.Add($c)
+        return $c
+    }
+    $chkFundoAmb = & $novoChk "Fundo do totem (imagem em pé, para a tela vertical)" '20,76'
+    $chkIconesAmb = & $novoChk "Ícones grandes na Área de Trabalho (reinicia o Explorer)" '20,100'
+    $chkChromeAmb = & $novoChk "Tirar o atalho antigo do totem no Chrome da Inicialização" '20,124'
+    $chkExeAmb = & $novoChk "Abrir o programa do totem quando o Windows iniciar:" '20,148'
+
+    $txtExeAmb = New-Object System.Windows.Forms.TextBox
+    $txtExeAmb.Location = '38,174'; $txtExeAmb.Width = 252
+    $txtExeAmb.BackColor = [System.Drawing.Color]::FromArgb(50, 50, 60); $txtExeAmb.ForeColor = 'White'; $txtExeAmb.BorderStyle = 'FixedSingle'
+    [void]$Pai.Controls.Add($txtExeAmb)
+    $btnExeAmb = New-Object System.Windows.Forms.Button
+    $btnExeAmb.Text = "escolher"; $btnExeAmb.Location = '296,173'; $btnExeAmb.Size = '64,24'
+    $btnExeAmb.FlatStyle = 'Flat'; $btnExeAmb.FlatAppearance.BorderSize = 1
+    $btnExeAmb.FlatAppearance.BorderColor = [System.Drawing.Color]::FromArgb(70, 70, 80)
+    $btnExeAmb.BackColor = [System.Drawing.Color]::FromArgb(45, 45, 52); $btnExeAmb.ForeColor = [System.Drawing.Color]::FromArgb(190, 190, 195)
+    $btnExeAmb.Font = New-Object System.Drawing.Font("Segoe UI", 7.5); $btnExeAmb.Cursor = 'Hand'
+    [void]$Pai.Controls.Add($btnExeAmb)
+    $lblExeAmb = New-Object System.Windows.Forms.Label
+    $lblExeAmb.Location = '38,200'; $lblExeAmb.Size = '322,18'; $lblExeAmb.ForeColor = [System.Drawing.Color]::Gray
+    $lblExeAmb.Font = New-Object System.Drawing.Font("Segoe UI", 8)
+    [void]$Pai.Controls.Add($lblExeAmb)
+    # Programa do totem: o que esta aberto ou o das pastas de costume; sem achar, a opcao fica desmarcada
+    $exeAchado = ""
+    try { $exeAchado = Find-TotemExe } catch {}
+    $txtExeAmb.Text = $exeAchado
+    if ($exeAchado -ne "") { $lblExeAmb.Text = "Achado neste PC. Confira o caminho ou escolha outro." }
+    else { $chkExeAmb.Checked = $false; $lblExeAmb.Text = "Não achei o programa do totem: clique em escolher." }
+
+    $btnAmb = New-Object System.Windows.Forms.Button
+    $btnAmb.Text = "PREPARAR AMBIENTE"; $btnAmb.Location = '20,226'; $btnAmb.Size = '340,35'
+    $btnAmb.BackColor = [System.Drawing.Color]::FromArgb(14, 88, 62); $btnAmb.ForeColor = 'White'; $btnAmb.FlatStyle = 'Flat'
+    $btnAmb.Cursor = 'Hand'
+    [void]$Pai.Controls.Add($btnAmb)
+    $lblStAmb = New-Object System.Windows.Forms.Label
+    $lblStAmb.Text = ""; $lblStAmb.Location = '20,268'; $lblStAmb.Size = '340,80'; $lblStAmb.ForeColor = [System.Drawing.Color]::Gray
+    $lblStAmb.Font = New-Object System.Drawing.Font("Segoe UI", 8.5)
+    [void]$Pai.Controls.Add($lblStAmb)
+    $Pai.Tag = @{ Fundo = $chkFundoAmb; Icones = $chkIconesAmb; Chrome = $chkChromeAmb; Exe = $chkExeAmb; Caminho = $txtExeAmb; Nota = $lblExeAmb; Status = $lblStAmb }
+
+    $btnExeAmb.Add_Click({
+            $st = $this.Parent.Tag
+            $dialogo = New-Object System.Windows.Forms.OpenFileDialog
+            $dialogo.Title = "Escolha o programa do totem (exe)"
+            $dialogo.Filter = "Programas (*.exe)|*.exe"
+            $atual = $st.Caminho.Text.Trim()
+            if ($atual -ne "" -and (Test-Path -LiteralPath (Split-Path -Parent $atual))) { $dialogo.InitialDirectory = Split-Path -Parent $atual }
+            elseif (Test-Path -LiteralPath "C:\XMenu") { $dialogo.InitialDirectory = "C:\XMenu" }
+            try {
+                if ($dialogo.ShowDialog($this.FindForm()) -eq [System.Windows.Forms.DialogResult]::OK) {
+                    $st.Caminho.Text = $dialogo.FileName
+                    $st.Exe.Checked = $true
+                    $st.Nota.Text = "Escolhido."
+                }
+            }
+            finally { $dialogo.Dispose() }
+        })
+
+    $btnAmb.Add_Click({
+            $st = $this.Parent.Tag
+            $titulo = "Ambiente do totem"
+            if (-not ($st.Fundo.Checked -or $st.Icones.Checked -or $st.Chrome.Checked -or $st.Exe.Checked)) {
+                $st.Status.ForeColor = [System.Drawing.Color]::Orange
+                $st.Status.Text = "Marque pelo menos uma opção."
+                return
+            }
+            $exe = ""
+            if ($st.Exe.Checked) {
+                $exe = $st.Caminho.Text.Trim().Trim('"')
+                if ($exe -notmatch '(?i)\.exe$' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+                    $st.Status.ForeColor = [System.Drawing.Color]::Orange
+                    $st.Status.Text = "Escolha o programa do totem (.exe) ou desmarque a opção de abrir com o Windows."
+                    return
+                }
+            }
+            $this.Enabled = $false
+            $st.Status.ForeColor = [System.Drawing.Color]::Gray
+            $st.Status.Text = "Preparando o ambiente do totem..."
+            Log-Message "INFO" "Totem ambiente: preparando (sem criar o atalho do Chrome)"
+            try {
+                $r = Invoke-PrepararAmbienteTotem -SemFundo:(-not $st.Fundo.Checked) -SemIcones:(-not $st.Icones.Checked) -TirarChromeInicializar:$st.Chrome.Checked -ExeInicializar $exe -Origem "Totem ambiente"
+                $st.Status.ForeColor = $(if ($r.Ok) { [System.Drawing.Color]::FromArgb(80, 200, 120) } else { [System.Drawing.Color]::Orange })
+                $st.Status.Text = @($r.Linhas) -join "`r`n"
+                Log-Message $(if ($r.Ok) { "SUCESSO" } else { "ERRO" }) "Totem ambiente: $(@($r.Linhas) -join ' ')"
+                [System.Windows.Forms.MessageBox]::Show($this.FindForm(), "$(if ($r.Ok) { 'Pronto: ambiente do totem preparado (o atalho do Chrome não foi criado).' } else { 'Terminou com pendências:' })`r`n`r`n$(@($r.Linhas) -join "`r`n")", $titulo, "OK", $(if ($r.Ok) { "Information" } else { "Warning" })) | Out-Null
+            }
+            catch {
+                $st.Status.ForeColor = [System.Drawing.Color]::Orange
+                $st.Status.Text = "Erro: $($_.Exception.Message)"
+                Log-Message "ERRO" "Totem ambiente: $($_.Exception.Message)"
+            }
+            finally { $this.Enabled = $true }
+        })
+}
+
 function Open-Selector {
     param($Type, $Button)
     # Apps da linha 5.x deste botao (abas); o KDS so tem a 5.x e abre direto nela, sem a lista de ZIP;
     # os Paineis (Chamada e Entregadores) tambem nao tem ZIP, mas sao dois apps: abrem em duas abas
     $apps50 = @(Get-Apps50 $Type)
     $soApps50 = ($apps50.Count -gt 0 -and @(Get-VersoesSelector $Type).Count -eq 0)
-    $height = if ($Type -eq "PDV") { 415 } elseif ($soApps50 -and $apps50.Count -eq 1) { 345 } elseif ($apps50.Count -gt 0) { 380 } elseif ($Type -eq "LinkXMenu") { 380 } else { 220 }
+    $height = if ($Type -eq "PDV") { 415 } elseif ($Type -eq "Totem") { 450 } elseif ($soApps50 -and $apps50.Count -eq 1) { 345 } elseif ($apps50.Count -gt 0) { 380 } elseif ($Type -eq "LinkXMenu") { 380 } else { 220 }
 
     $fSel = New-Object System.Windows.Forms.Form
     $fSel.Text = "Versoes - $Type"; $fSel.Size = "400,$height"; $fSel.StartPosition = 'CenterParent'
@@ -24022,8 +24255,8 @@ function Open-Selector {
             $tabs.Anchor = 'Top,Bottom,Left,Right'
             $tabs.DrawMode = 'OwnerDrawFixed'
             $tabs.SizeMode = 'Fixed'
-            # Tres abas (Totem) tem que caber na largura da janela sem as setinhas de rolar
-            $qtdAbas = $apps50.Count + $(if ($soApps50) { 0 } else { 1 })
+            # Quatro abas (Totem: 1.0, Totem 5.x, Pesavel 5.x e Ambiente) tem que caber na largura da janela sem as setinhas de rolar
+            $qtdAbas = $apps50.Count + $(if ($soApps50) { 0 } else { 1 }) + $(if ($Type -eq "Totem") { 1 } else { 0 })
             $tabs.ItemSize = New-Object System.Drawing.Size([Math]::Min(130, [int][Math]::Floor(($fSel.ClientSize.Width - 8) / $qtdAbas)), 28)
             $tabs.Font = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
             $tabs.Add_DrawItem({
@@ -24053,6 +24286,14 @@ function Open-Selector {
                 $pgApp.UseVisualStyleBackColor = $false; $pgApp.BackColor = $corFundoAba; $pgApp.ForeColor = 'White'
                 Add-PaginaApp50 -Pai $pgApp -App $app50
                 [void]$tabs.TabPages.Add($pgApp)
+            }
+            # Totem: ultima aba so prepara o ambiente (fundo e icones), sem criar o atalho do Chrome
+            if ($Type -eq "Totem") {
+                $pgAmb = New-Object System.Windows.Forms.TabPage
+                $pgAmb.Text = "Ambiente"
+                $pgAmb.UseVisualStyleBackColor = $false; $pgAmb.BackColor = $corFundoAba; $pgAmb.ForeColor = 'White'
+                Add-PaginaAmbienteTotem -Pai $pgAmb
+                [void]$tabs.TabPages.Add($pgAmb)
             }
             [void]$fSel.Controls.Add($tabs)
         }
@@ -24660,7 +24901,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.07"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.08"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -25541,7 +25782,7 @@ Add-Btn "Link XMenu (ZIP)" "" "" "" $true "LinkXMenu" -Help "Menu para baixar ve
 Add-Btn "XBot" "" "https://aws.netcontroll.com.br/XBotClient/setup.exe" "XBotSetup.exe" -Color $colorBlue -Help "Instalador do bot de auto-atendimento"
 Add-Btn "XTag Client 2.0" "" "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe" "XTagSetup.exe" -Color $colorBlue -Help "Instalador Xtag"
 Add-Btn "Cardápio Tablet (ZIP)" "" "" "" $true "Tablet" -Help "Versões compactadas para Cardápio Digital em Tablets. Na aba Versão 5.x: instalador, executável e APK do Cardápio Tablet 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE."
-Add-Btn "Totem Auto-Atendimento (ZIP)" "" "" "" $true "Totem" -Help "Versões compactadas para o sistema de Totem (Auto-atendimento). Nas abas Totem 5.x e Pesável 5.x (Totem Pesável, com balança): instalador, executável e APK da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE."
+Add-Btn "Totem Auto-Atendimento (ZIP)" "" "" "" $true "Totem" -Help "Versões compactadas para o sistema de Totem (Auto-atendimento). Nas abas Totem 5.x e Pesável 5.x (Totem Pesável, com balança): instalador, executável e APK da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE. Aba Ambiente: prepara o Windows para o totem sem criar o atalho do Chrome (fundo em pé, ícones grandes, tira o atalho antigo do Chrome da Inicialização e abre o programa do totem com o Windows)."
 Add-Btn "KDS Monitor (5.x)" "" "" "" $true "KDS" -Help "KDS Monitor 5.x (monitor da cozinha): instalador, executável ou APK (Android) da 5.4.0.0 e 5.0.0.18, com copiar link, versão manual e QR CODE. O instalador e o executável abrem sozinhos; o APK só baixa e abre a pasta."
 Add-Btn "Painel de Chamada e Entregadores (5.x)" "" "" "" $true "Paineis" -Help "Painel de Chamada e Painel Entregadores 5.4.0.0 (uma aba cada): instalador, executável ou APK (Android), com copiar link, versão manual e QR CODE."
 
@@ -25580,7 +25821,7 @@ Add-Btn "TeamViewer com senha" "" "https://www.netcontroll.com.br/util/TeamViewe
 Add-Btn "AnyDesk" "" "https://download.anydesk.com/AnyDesk.exe" "AnyDesk.exe" -Help "Ferramenta de acesso remoto AnyDesk."
 Add-Btn "Google Chrome" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/ChromeSetup.exe" "ChromeSetup.exe" -Help "Instalador online do navegador Google Chrome."
 Add-Btn "PDV EDGE (Criar Atalho)" "" "PDV-EDGE-SHORTCUT" "" -Color $colorBlue -Help "Cria na Área de Trabalho o atalho do NetPDV para abrir pelo Microsoft Edge em modo aplicativo/tela cheia."
-Add-Btn "Totem Chrome (Criar Atalho)" "" "TOTEM-CHROME" "" -Color $colorBlue -Help "Cria o atalho Totem XMenu: abre o totem (http://IP-do-servidor/TOTEM/) no Chrome em tela cheia, sem o aviso de restaurar páginas e sem zoom ou voltar página pelo toque. Pode abrir sozinho quando o Windows inicia (pasta Inicializar). O IP fica no próprio atalho: para trocar, Propriedades > Destino. Confere se o totem responde antes de criar, coloca o fundo do totem (imagem em pé, para a tela vertical) e deixa os ícones da Área de Trabalho grandes, para o toque."
+Add-Btn "Totem Chrome (Criar Atalho)" "" "TOTEM-CHROME" "" -Color $colorBlue -Help "Cria o atalho Totem XMenu: abre o totem (http://IP-do-servidor/TOTEM/) no Chrome em tela cheia, sem o aviso de restaurar páginas e sem zoom ou voltar página pelo toque. Pode abrir sozinho quando o Windows inicia (pasta Inicializar). O IP fica no próprio atalho: para trocar, Propriedades > Destino. Confere se o totem responde antes de criar, coloca o fundo do totem (imagem em pé, para a tela vertical) e deixa os ícones da Área de Trabalho grandes, para o toque. Para só preparar o ambiente, sem atalho: Totem Auto-Atendimento (ZIP) > aba Ambiente."
 Add-Btn "Revo Uninstaller" "" "https://download.revouninstaller.com/download/revosetup.exe" "revosetup.exe" -Help "Utilitário para desinstalação completa de programas e limpeza de restos."
 Add-Btn "TEF HUB Windows (x86 - sempre a versão atual)" "" "TEFHUB-X86" "" -Help "Consulta o GitHub oficial da Elgin no momento do clique e baixa a versão x86 mais recente do TEF HUB. Não precisa mais trocar o link na mão."
 Add-Btn "Advanced IP Scanner" "" "https://download.advanced-ip-scanner.com/download/files/Advanced_IP_Scanner_2.5.4594.1.exe" "Advanced_IP_Scanner.exe" -Help "Ferramenta de varredura de rede local Advanced IP Scanner."
@@ -25849,7 +26090,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.07 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.08 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -25862,7 +26103,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.07"
+Log-Message "LOG" "NOVO NA v6.08"
+Log-Message "SUCESSO" "  Totem (ZIP): nova aba Ambiente, que prepara o Windows para o totem sem criar o atalho do Chrome: fundo em pé, ícones grandes para o toque, tira o atalho antigo do totem no Chrome da Inicialização e põe o programa do totem (exe) para abrir com o Windows (acha sozinho ou você escolhe)"
 Log-Message "SUCESSO" "  Banco: Diagnóstico mostra quando o banco está em Usuário Único (SINGLE_USER) ou Acesso Restrito e quem está conectado; novo botão LIBERAR BANCO derruba essas conexões e volta para vários usuários (pede confirmação)"
 Log-Message "SUCESSO" "  Trocar Banco: quando a troca é bloqueada por falha de logon e o banco está em Usuário Único, mostra a causa e quem está conectado, com opção de liberar o banco ali mesmo"
 Log-Message "SUCESSO" "  Links úteis: novo Vídeos tutoriais, com a playlist de vídeos no YouTube"
