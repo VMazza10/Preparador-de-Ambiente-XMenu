@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.13
+# PREPARADOR XMENU v6.14
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -23983,12 +23983,12 @@ function Show-ResetarSa {
     # As duas acoes, cada uma com a explicacao embaixo
     $btnResetSa = New-ToolButton $f "VOLTAR PARA O SA" 20 236 340 52 $Script:UiAzul $null ""
     $btnResetSa.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-    $lblResetSa = New-ToolLabel $f "Para o cliente que usa sa2 e deve voltar para o sa: habilita o sa com a senha netcontroll e tira a [Rede] do NetPDV.ini. O sa2 não é mexido." 20 294 9 -Cor $Script:UiSuave -W 340
-    $lblResetSa.Height = 40
+    $lblResetSa = New-ToolLabel $f "Habilita o sa com a senha netcontroll e tira a [Rede] do NetPDV.ini. Não mexe no sa2." 20 294 9 -Cor $Script:UiSuave -W 340
+    $lblResetSa.Height = 48
     $btnSa2 = New-ToolButton $f "CRIAR O SA2" 380 236 340 52 $Script:UiAzul $null ""
     $btnSa2.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-    $lblSa2 = New-ToolLabel $f "Cria o sa2 como administrador do SQL, com a senha netcontroll, e põe o sa2 na [Rede] do NetPDV.ini. O sa não é mexido." 380 294 9 -Cor $Script:UiSuave -W 340
-    $lblSa2.Height = 40
+    $lblSa2 = New-ToolLabel $f "Cria o sa2 (administrador, senha netcontroll) e grava a [Rede] no NetPDV.ini. Não mexe no sa." 380 294 9 -Cor $Script:UiSuave -W 340
+    $lblSa2.Height = 48
     $btnResetSa.Enabled = $false
     $btnSa2.Enabled = $false
 
@@ -23997,8 +23997,8 @@ function Show-ResetarSa {
     $txtLogSa.Multiline = $true
     $txtLogSa.ReadOnly = $true
     $txtLogSa.ScrollBars = 'Vertical'
-    $txtLogSa.Location = New-Object System.Drawing.Point(20, 342)
-    $txtLogSa.Size = New-Object System.Drawing.Size(700, 136)
+    $txtLogSa.Location = New-Object System.Drawing.Point(20, 350)
+    $txtLogSa.Size = New-Object System.Drawing.Size(700, 128)
     $txtLogSa.Anchor = 'Top, Left, Right, Bottom'
     $txtLogSa.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34)
     $txtLogSa.ForeColor = $Script:UiTexto
@@ -24048,11 +24048,11 @@ function Show-ResetarSa {
         if ($sit.SoWindows) { $lblSitSa.Text += "`r`nO SQL só aceita usuário do Windows: ao confirmar, passa para Misto e reinicia o serviço do SQL." }
         if ($null -eq $sit.Sa2) {
             $btnSa2.Text = "CRIAR O SA2"
-            $lblSa2.Text = "Cria o sa2 como administrador do SQL, com a senha netcontroll, e põe o sa2 na [Rede] do NetPDV.ini. O sa não é mexido."
+            $lblSa2.Text = "Cria o sa2 (administrador, senha netcontroll) e grava a [Rede] no NetPDV.ini. Não mexe no sa."
         }
         else {
             $btnSa2.Text = "REFAZER O SA2"
-            $lblSa2.Text = "O sa2 já existe: troca a senha dele para netcontroll, deixa como administrador e põe o sa2 na [Rede] do NetPDV.ini."
+            $lblSa2.Text = "O sa2 já existe: troca a senha dele para netcontroll e grava a [Rede] no NetPDV.ini."
         }
         $btnResetSa.Enabled = ($sit.OutroSa -eq "")
         $btnSa2.Enabled = (-not $sit.Sa2NaoSql)
@@ -25573,7 +25573,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.13"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.14"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26766,7 +26766,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.13 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.14 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26779,7 +26779,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.13"
+Log-Message "LOG" "NOVO NA v6.14"
+Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
 Log-Message "SUCESSO" "  Banco de dados: o botão virou Usuário sa / sa2 do SQL, com janela mais simples: já conecta sozinha, mostra como estão o sa e o sa2 e tem dois botões grandes, VOLTAR PARA O SA e CRIAR O SA2 (usuário e senha só aparecem se não der para entrar sozinho)"
 Log-Message "SUCESSO" "  Banco de dados: o botão do sa virou Usuários sa / sa2, com a opção nova CRIAR / AJUSTAR SA2 (cria o sa2 como administrador, com a senha netcontroll e o idioma English; pede confirmação)"
