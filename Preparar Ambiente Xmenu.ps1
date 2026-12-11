@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.14
+# PREPARADOR XMENU v6.15
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -16929,10 +16929,10 @@ function Get-CatalogoDrivers {
     & $baixar "  [DRIVER] Elgin L42 PRO  (ZIP - contem instalador, v2020.4)" "$xtagBaseUrl/Elgin/L42PRO/Drivers/Windows_DriverL42PRO_V2020.4.zip" "Windows_DriverL42PRO_V2020.4.zip" $colorXtag
     & $baixar "  [DRIVER] Elgin L42 PRO FULL  (v2022.1)" "$xtagBaseUrl/Elgin/L42PRO%20FULL/Drivers/L42PRO%20FULL_Windows_driver_2022.1.exe" "Elgin_L42PRO_FULL_Windows_driver_2022.1.exe" $colorXtag
     & $baixar "  [DRIVER] Elgin L42 DT  (v7.4.3)" "$xtagBaseUrl/Elgin/L42DT/Drivers/Windows_DriverL42DT_7.4.3_M-5.exe" "Elgin_L42DT_Windows_driver_7.4.3.exe" $colorXtag
+    & $baixar "  [DRIVER] Elgin TT042  (RAR - contem instalador)" "$xtagBaseUrl/Elgin/TT042/Drivers/Windows_DriverTT042.rar" "Elgin_TT042_Windows_driver.rar" $colorXtag
     & $baixar "  [DRIVER] Zebra ZD220 / ZD230  (ZIP - contem instalador)" "https://www.zebra.com/content/dam/support-dam/en/driver/unrestricted/0002/zddriver-v1062628275-certified.zip" "Zebra_ZD220_ZD230_Driver.zip" $colorXtag
     & $baixar "  [DRIVER] Argox  (Todos os modelos, v12.5.0 oficial Argox)" "https://www.argox.com/docfile/drivers/Argox_12.5.0.exe" "Argox_Seagull_Driver_12.5.0.exe" $colorXtag
-    & $baixar "  [DRIVER] Gainscha / Gprinter  (Todos os modelos, v11.10.0 oficial - RAR, ~76 MB)" "https://www.gainscha.com/upload/20251118/c857acc75ad27545a7e7179b1957cfd9.rar" "Gainscha_Gprinter_Driver_11.10.0.rar" $colorXtag
-    & $baixar "  [DRIVER] Gainscha  (Todos os modelos, v2020.1 - EXE, se o PC não abrir RAR)" "$baseUrl/Gainscha/Gainscha_GPrinterDrivers_v2020.1.exe" "Gainscha_GPrinterDrivers_v2020.1.exe" $colorXtag
+    & $baixar "  [DRIVER] Gainscha / Gprinter  (Todos os modelos, v12.9.0 oficial - EXE, ~48 MB)" "https://www.gainscha.com/upload/20261210/a41d185de9780dabb45e754f25ec6cfa.exe" "Gainscha_Gprinter_Driver_12.9.0.exe" $colorXtag
     & $baixar "  [DRIVER] Tanca TLP-300 / TLP-300+  (driver oficial Tanca - ZIP, ~41 MB)" "$tancaUrl/TLP-300/Driver_Windows_TLP300.zip" "Tanca_TLP-300_Driver_Windows.zip" $colorXtag
     & $baixar "  [DRIVER] Zetex Z60XT  (ZIP - Drive, ~225 MB)" "https://drive.usercontent.google.com/download?id=1wWLiTWrtHCBRP9L0P9GG2eRKGEgfo2HJ&export=download&confirm=t" "Zetex_Z60XT_Driver.zip" $colorXtag
     & $baixar "  [UTILITÁRIO] Gerenciador Elgin L42 PRO FULL  (v1.5.1)" "$xtagBaseUrl/Elgin/L42PRO%20FULL/Utilit%C3%A1rios/GerenciadorL42PRO_Full_1.5.1.exe" "GerenciadorL42PRO_Full_1.5.1.exe" $colorXtagUtil
@@ -25573,7 +25573,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.14"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.15"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26766,7 +26766,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.14 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.15 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26779,7 +26779,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.14"
+Log-Message "LOG" "NOVO NA v6.15"
+Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
 Log-Message "SUCESSO" "  Banco de dados: o botão virou Usuário sa / sa2 do SQL, com janela mais simples: já conecta sozinha, mostra como estão o sa e o sa2 e tem dois botões grandes, VOLTAR PARA O SA e CRIAR O SA2 (usuário e senha só aparecem se não der para entrar sozinho)"
