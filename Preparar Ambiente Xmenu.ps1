@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.10
+# PREPARADOR XMENU v6.11
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -23599,8 +23599,8 @@ function Show-Totvs {
 }
 
 # -----------------------------------------------------------------------------
-# RESETAR USUARIO SA: para o cliente que usa sa2 (ou outro) e queremos voltar para o sa padrao NetControll:
-# sa habilitado, senha netcontroll e idioma padrao English (us_english). Nao mexe no sa2 nem em outros logins.
+# USUARIOS SA E SA2: voltar o cliente para o sa padrao NetControll ou criar o sa2, os dois com a senha netcontroll,
+# idioma padrao English (us_english) e habilitados (o sa2 como sysadmin). Cada acao so mexe no login dela.
 # Conecta pela autenticacao do Windows (o tecnico como administrador costuma ser sysadmin) ou por um usuario SQL
 # que seja sysadmin (normalmente o sa2 com a senha dele).
 # -----------------------------------------------------------------------------
@@ -23632,7 +23632,7 @@ function New-SqlTextoConexaoWindows {
 }
 
 function Get-SituacaoSa {
-    # Como esta o sa (o login de SID 0x01, mesmo que tenham trocado o nome) e o servidor. So le.
+    # Como estao o sa (o login de SID 0x01, mesmo que tenham trocado o nome), o sa2 e o servidor. So le.
     # -Conexao aberta no master.
     param($Conexao)
     $cmd = $Conexao.CreateCommand()
@@ -23651,29 +23651,31 @@ SELECT l.name AS nome_sa,
 FROM sys.sql_logins l
 WHERE l.sid = 0x01
 "@
-    Log-SqlBancoComando "Resetar sa" $cmd.CommandText
+    Log-SqlBancoComando "Usuários sa/sa2" $cmd.CommandText
     $rd = $cmd.ExecuteReader()
     $res = $null
     try {
         if ($rd.Read()) {
             $res = [pscustomobject]@{
-                Nome        = "$($rd['nome_sa'])"
-                Desativado  = ([int]$rd['desativado'] -eq 1)
-                Bloqueado   = ([int]$rd['bloqueado'] -eq 1)
-                Idioma      = "$($rd['idioma'])"
-                Politica    = ([int]$rd['politica'] -eq 1)
-                SoWindows   = ([int]$rd['so_windows'] -eq 1)
-                Instancia   = "$($rd['instancia'])"
-                SouAdmin    = ([int]$rd['sou_admin'] -eq 1)
+                Nome          = "$($rd['nome_sa'])"
+                Desativado    = ([int]$rd['desativado'] -eq 1)
+                Bloqueado     = ([int]$rd['bloqueado'] -eq 1)
+                Idioma        = "$($rd['idioma'])"
+                Politica      = ([int]$rd['politica'] -eq 1)
+                SoWindows     = ([int]$rd['so_windows'] -eq 1)
+                Instancia     = "$($rd['instancia'])"
+                SouAdmin      = ([int]$rd['sou_admin'] -eq 1)
                 ConectadoComo = "$($rd['conectado_como'])"
-                OutroSa     = $(if ($rd['outro_sa'] -is [System.DBNull]) { "" } else { "$($rd['outro_sa'])" })
-                OutrosLogins = @()
+                OutroSa       = $(if ($rd['outro_sa'] -is [System.DBNull]) { "" } else { "$($rd['outro_sa'])" })
+                OutrosLogins  = @()
+                Sa2           = $null
+                Sa2NaoSql     = $false
             }
         }
     }
     finally { $rd.Close() }
     if ($null -eq $res) { return $null }
-    # Outros logins SQL (sa2 e afins), so para mostrar: nenhum deles e mexido
+    # Outros logins SQL, so para mostrar
     $cmdOutros = $Conexao.CreateCommand()
     $cmdOutros.CommandTimeout = 30
     $cmdOutros.CommandText = "SELECT name, CAST(is_disabled AS int) AS desativado FROM sys.sql_logins WHERE sid <> 0x01 AND name NOT LIKE '##%' ORDER BY name"
@@ -23682,15 +23684,64 @@ WHERE l.sid = 0x01
         while ($rdOutros.Read()) { $res.OutrosLogins += "$($rdOutros['name'])$(if ([int]$rdOutros['desativado'] -eq 1) { ' (desativado)' })" }
     }
     finally { $rdOutros.Close() }
+    # O sa2: existe? habilitado? administrador? (Sa2NaoSql: ha um login sa2 que nao e de SQL, por exemplo do Windows)
+    $cmdSa2 = $Conexao.CreateCommand()
+    $cmdSa2.CommandTimeout = 30
+    $cmdSa2.CommandText = @"
+SELECT p.type AS tipo,
+       CAST(p.is_disabled AS int) AS desativado,
+       p.default_language_name AS idioma,
+       CAST(ISNULL(IS_SRVROLEMEMBER('sysadmin', p.name), 0) AS int) AS admin,
+       CAST(ISNULL(LOGINPROPERTY(p.name, 'IsLocked'), 0) AS int) AS bloqueado
+FROM sys.server_principals p
+WHERE p.name = 'sa2'
+"@
+    Log-SqlBancoComando "Usuários sa/sa2" $cmdSa2.CommandText
+    $rdSa2 = $cmdSa2.ExecuteReader()
+    try {
+        if ($rdSa2.Read()) {
+            if ("$($rdSa2['tipo'])".Trim() -ne 'S') { $res.Sa2NaoSql = $true }
+            else {
+                $res.Sa2 = [pscustomobject]@{
+                    Desativado = ([int]$rdSa2['desativado'] -eq 1)
+                    Idioma     = "$($rdSa2['idioma'])"
+                    Admin      = ([int]$rdSa2['admin'] -eq 1)
+                    Bloqueado  = ([int]$rdSa2['bloqueado'] -eq 1)
+                }
+            }
+        }
+    }
+    finally { $rdSa2.Close() }
+    return $res
+}
+
+function Invoke-PassosLogin {
+    # Roda os comandos um por um, para o erro dizer qual passo falhou. Cada passo: @{ Nome; Sql; Log (opcional, o
+    # texto que vai para o registro no lugar do Sql, para esconder a senha) }. Devolve @{ Ok; Mensagem }.
+    param($Conexao, [array]$Passos, [string]$Area)
+    $res = [pscustomobject]@{ Ok = $false; Mensagem = "" }
+    foreach ($p in $Passos) {
+        try {
+            $cmd = $Conexao.CreateCommand()
+            $cmd.CommandTimeout = 30
+            $cmd.CommandText = $p.Sql
+            Log-SqlBancoComando $Area $(if ($p.Log) { $p.Log } else { $p.Sql }) $p.Nome
+            [void]$cmd.ExecuteNonQuery()
+        }
+        catch {
+            $res.Mensagem = "Falhou ao $($p.Nome): $(Get-TextoErroSql $_.Exception)"
+            Log-Message "ERRO" "${Area}: $($res.Mensagem)"
+            return $res
+        }
+    }
+    $res.Ok = $true
     return $res
 }
 
 function Invoke-ResetarSa {
     # Deixa o sa no padrao: renomeia de volta para sa (so com -Renomear), politica de senha desligada, senha netcontroll,
-    # idioma us_english e habilitado. Cada passo num comando, para o erro dizer qual falhou. A senha nao vai para o log.
-    # Devolve @{ Ok; Mensagem }.
+    # idioma us_english e habilitado. A senha nao vai para o log. Devolve @{ Ok; Mensagem }.
     param($Conexao, [string]$NomeAtual, [switch]$Renomear)
-    $res = [pscustomobject]@{ Ok = $false; Mensagem = "" }
     $senhaSql = $Script:SaSenhaPadrao.Replace("'", "''")
     $passos = @()
     if ($Renomear -and $NomeAtual -ne "sa") {
@@ -23702,30 +23753,38 @@ function Invoke-ResetarSa {
     $passos += @{ Nome = "trocar a senha"; Sql = "ALTER LOGIN [sa] WITH PASSWORD = N'$senhaSql'"; Log = "ALTER LOGIN [sa] WITH PASSWORD = N'***'" }
     $passos += @{ Nome = "idioma English"; Sql = "ALTER LOGIN [sa] WITH DEFAULT_LANGUAGE = [us_english]" }
     $passos += @{ Nome = "habilitar o sa"; Sql = "ALTER LOGIN [sa] ENABLE" }
-    foreach ($p in $passos) {
-        try {
-            $cmd = $Conexao.CreateCommand()
-            $cmd.CommandTimeout = 30
-            $cmd.CommandText = $p.Sql
-            Log-SqlBancoComando "Resetar sa" $(if ($p.Log) { $p.Log } else { $p.Sql }) $p.Nome
-            [void]$cmd.ExecuteNonQuery()
-        }
-        catch {
-            $res.Mensagem = "Falhou ao $($p.Nome): $(Get-TextoErroSql $_.Exception)"
-            Log-Message "ERRO" "Resetar sa: $($res.Mensagem)"
-            return $res
+    return (Invoke-PassosLogin -Conexao $Conexao -Passos $passos -Area "Resetar sa")
+}
+
+function Invoke-CriarSa2 {
+    # Cria o sa2 (ou, se ja existe, deixa no padrao): senha netcontroll, idioma us_english, sem politica de senha,
+    # habilitado e administrador (sysadmin). sp_addsrvrolemember e nao ALTER SERVER ROLE, que nao existe no SQL 2008 R2.
+    # A senha nao vai para o log. Devolve @{ Ok; Mensagem }.
+    param($Conexao, [switch]$Existe)
+    $senhaSql = $Script:SaSenhaPadrao.Replace("'", "''")
+    $passos = @()
+    if (-not $Existe) {
+        $passos += @{ Nome = "criar o sa2"
+            Sql            = "CREATE LOGIN [sa2] WITH PASSWORD = N'$senhaSql', DEFAULT_LANGUAGE = [us_english], CHECK_EXPIRATION = OFF, CHECK_POLICY = OFF"
+            Log            = "CREATE LOGIN [sa2] WITH PASSWORD = N'***', DEFAULT_LANGUAGE = [us_english], CHECK_EXPIRATION = OFF, CHECK_POLICY = OFF"
         }
     }
-    $res.Ok = $true
-    return $res
+    else {
+        $passos += @{ Nome = "desligar a política de senha"; Sql = "ALTER LOGIN [sa2] WITH CHECK_EXPIRATION = OFF, CHECK_POLICY = OFF" }
+        $passos += @{ Nome = "trocar a senha"; Sql = "ALTER LOGIN [sa2] WITH PASSWORD = N'$senhaSql'"; Log = "ALTER LOGIN [sa2] WITH PASSWORD = N'***'" }
+        $passos += @{ Nome = "idioma English"; Sql = "ALTER LOGIN [sa2] WITH DEFAULT_LANGUAGE = [us_english]" }
+        $passos += @{ Nome = "habilitar o sa2"; Sql = "ALTER LOGIN [sa2] ENABLE" }
+    }
+    $passos += @{ Nome = "pôr o sa2 como administrador"; Sql = "EXEC master.dbo.sp_addsrvrolemember @loginame = N'sa2', @rolename = N'sysadmin'" }
+    return (Invoke-PassosLogin -Conexao $Conexao -Passos $passos -Area "Criar sa2")
 }
 
 function Test-SaPadrao {
-    # Entra com sa / netcontroll e confere o idioma. Devolve @{ Ok; Idioma; Mensagem }.
-    param([string]$Servidor)
+    # Entra com o usuario / netcontroll e confere o idioma. Devolve @{ Ok; Idioma; Mensagem }.
+    param([string]$Servidor, [string]$Usuario = "sa")
     $res = [pscustomobject]@{ Ok = $false; Idioma = ""; Mensagem = "" }
     try { [System.Data.SqlClient.SqlConnection]::ClearAllPools() } catch {}
-    $con = New-Object System.Data.SqlClient.SqlConnection((New-SqlTextoConexao -Servidor $Servidor -Senha $Script:SaSenhaPadrao -Usuario "sa"))
+    $con = New-Object System.Data.SqlClient.SqlConnection((New-SqlTextoConexao -Servidor $Servidor -Senha $Script:SaSenhaPadrao -Usuario $Usuario))
     try {
         Wait-SqlTarefa $con.OpenAsync()
         $cmd = $con.CreateCommand()
@@ -23739,12 +23798,13 @@ function Test-SaPadrao {
 }
 
 function Show-ResetarSa {
-    # Botao "Resetar usuário sa": conecta, mostra como esta o sa e, com confirmacao, deixa no padrao.
+    # Botao "Usuários sa / sa2": conecta, mostra como estao o sa e o sa2 e deixa o tecnico escolher, com confirmacao,
+    # entre deixar o sa no padrao e criar (ou ajustar) o sa2.
     param($Button)
-    $titulo = "Resetar usuário sa (netcontroll / English)"
+    $titulo = "Usuários sa e sa2 (netcontroll / English)"
     $f = New-ToolForm $titulo 760 600
-    New-ToolLabel $f "Voltar o cliente para o usuário sa" 20 16 11 -Negrito | Out-Null
-    $lblExplicaSa = New-ToolLabel $f "Para o cliente que hoje usa sa2 (ou outro usuário) e deve voltar para o sa: habilita o sa, põe a senha netcontroll e o idioma English. O sa2 e os outros usuários não são mexidos. Para conectar, use o usuário do Windows (rodando como administrador) ou um usuário do SQL que seja administrador, normalmente o sa2 com a senha dele." 20 44 9.5 -Cor $Script:UiSuave -W 710
+    New-ToolLabel $f "Usuários sa e sa2 do SQL Server" 20 16 11 -Negrito | Out-Null
+    $lblExplicaSa = New-ToolLabel $f "DEIXAR SA PADRÃO: para o cliente que usa sa2 (ou outro) e deve voltar para o sa; habilita o sa com a senha netcontroll e o idioma English, sem mexer no sa2. CRIAR / AJUSTAR SA2: cria o sa2 como administrador, com a senha netcontroll e o idioma English (se já existe, troca a senha dele). Para conectar, use o usuário do Windows (como administrador) ou um usuário do SQL que seja administrador." 20 44 9.5 -Cor $Script:UiSuave -W 710
     $lblExplicaSa.Height = 58
 
     New-ToolLabel $f "Servidor" 20 112 9.5 | Out-Null
@@ -23787,12 +23847,12 @@ function Show-ResetarSa {
     & $atualizarModoSa
     if ($Script:ToolTip) {
         $Script:ToolTip.SetToolTip($cmbSrvSa, "Instância do SQL Server deste PC. localhost é a padrão; localhost\NOME é uma instância com nome.")
-        $Script:ToolTip.SetToolTip($cmbModoSa, "Usuário do Windows: entra com quem está logado no PC (abra o Preparador como administrador). Se o SQL recusar, use o usuário e a senha de um administrador do SQL, como o sa2.")
-        $Script:ToolTip.SetToolTip($txtUsuSa, "Usuário do SQL que seja administrador (sysadmin), normalmente o sa2.")
+        $Script:ToolTip.SetToolTip($cmbModoSa, "Usuário do Windows: entra com quem está logado no PC (abra o Preparador como administrador). Se o SQL recusar, use o usuário e a senha de um administrador do SQL, como o sa ou o sa2.")
+        $Script:ToolTip.SetToolTip($txtUsuSa, "Usuário do SQL que seja administrador (sysadmin), normalmente o sa2 ou o sa.")
         $Script:ToolTip.SetToolTip($txtSenhaSa, "Senha desse usuário. Não fica guardada.")
     }
 
-    $btnVerSa = New-ToolButton $f "CONECTAR E VERIFICAR" 490 140 230 34 $Script:UiAzul $null "Conecta e mostra como está o sa. Não muda nada."
+    $btnVerSa = New-ToolButton $f "CONECTAR E VERIFICAR" 490 140 230 34 $Script:UiAzul $null "Conecta e mostra como estão o sa e o sa2. Não muda nada."
 
     $txtLogSa = New-Object System.Windows.Forms.TextBox
     $txtLogSa.Multiline = $true
@@ -23804,21 +23864,24 @@ function Show-ResetarSa {
     $txtLogSa.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34)
     $txtLogSa.ForeColor = $Script:UiTexto
     $txtLogSa.BorderStyle = 'FixedSingle'
-    $txtLogSa.Text = "Clique em CONECTAR E VERIFICAR. Nada é mudado antes da sua confirmação."
+    $txtLogSa.Text = "Clique em CONECTAR E VERIFICAR e depois escolha o que fazer. Nada é mudado antes da sua confirmação."
     [void]$f.Controls.Add($txtLogSa)
 
-    $btnResetSa = New-ToolButton $f "DEIXAR SA PADRÃO" 20 500 230 36 $Script:UiVermelho $null "Habilita o sa com a senha netcontroll e idioma English. Pede confirmação antes."
+    $btnResetSa = New-ToolButton $f "DEIXAR SA PADRÃO" 20 500 220 36 $Script:UiVermelho $null "Habilita o sa com a senha netcontroll e idioma English. Não mexe no sa2. Pede confirmação antes."
+    $btnSa2 = New-ToolButton $f "CRIAR / AJUSTAR SA2" 250 500 220 36 $Script:UiVermelho $null "Cria o sa2 como administrador, com a senha netcontroll e idioma English. Se ele já existe, troca a senha dele para netcontroll. Pede confirmação antes."
     $btnFecharSa = New-ToolButton $f "FECHAR" 580 500 140 36 $Script:UiCinza $null ""
     $btnResetSa.Anchor = 'Left, Bottom'
+    $btnSa2.Anchor = 'Left, Bottom'
     $btnFecharSa.Anchor = 'Right, Bottom'
     $btnFecharSa.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $f.CancelButton = $btnFecharSa
     $btnResetSa.Enabled = $false
+    $btnSa2.Enabled = $false
 
     $estadoSa = @{ Ocupado = $false; Situacao = $null; Servidor = "" }
     $escreverSa = {
         param($Texto)
-        Log-Message "INFO" "Resetar sa: $Texto"
+        Log-Message "INFO" "Usuários sa/sa2: $Texto"
         $txtLogSa.AppendText("`r`n$Texto")
         [System.Windows.Forms.Application]::DoEvents()
     }
@@ -23832,12 +23895,13 @@ function Show-ResetarSa {
         param([bool]$Ocupado)
         $estadoSa.Ocupado = $Ocupado
         foreach ($c in @($btnVerSa, $btnFecharSa, $cmbSrvSa, $cmbModoSa)) { $c.Enabled = -not $Ocupado }
-        if ($Ocupado) { $btnResetSa.Enabled = $false }
+        if ($Ocupado) { $btnResetSa.Enabled = $false; $btnSa2.Enabled = $false }
         $f.Cursor = $(if ($Ocupado) { [System.Windows.Forms.Cursors]::WaitCursor } else { [System.Windows.Forms.Cursors]::Default })
     }
     $verificarSa = {
         $estadoSa.Situacao = $null
         $btnResetSa.Enabled = $false
+        $btnSa2.Enabled = $false
         $txtLogSa.Text = "Conectando em $($cmbSrvSa.Text) com $(if ($cmbModoSa.SelectedIndex -eq 1) { "o usuário $($txtUsuSa.Text)" } else { "o usuário do Windows ($env:USERDOMAIN\$env:USERNAME)" })..."
         $con = $null
         try {
@@ -23847,11 +23911,11 @@ function Show-ResetarSa {
         catch {
             $motivo = Get-TextoErroSql $_.Exception
             & $escreverSa "Não conectou: $motivo"
-            if ($cmbModoSa.SelectedIndex -eq 0) { & $escreverSa "Tente com Usuário e senha do SQL, usando o sa2 (ou outro administrador do SQL) e a senha dele." }
+            if ($cmbModoSa.SelectedIndex -eq 0) { & $escreverSa "Tente com Usuário e senha do SQL, usando o sa2 ou o sa (ou outro administrador do SQL) e a senha dele." }
             return
         }
         finally { if ($null -ne $con) { try { $con.Dispose() } catch {} } }
-        if ($null -eq $sit) { & $escreverSa "Não achei o login sa neste SQL Server (SID 0x01). Não dá para resetar por aqui."; return }
+        if ($null -eq $sit) { & $escreverSa "Não achei o login sa neste SQL Server (SID 0x01). Não dá para mexer nos usuários por aqui."; return }
         $estadoSa.Situacao = $sit
         $estadoSa.Servidor = "$($cmbSrvSa.Text)".Trim()
         & $escreverSa "Conectado como $($sit.ConectadoComo) (instância $($sit.Instancia))."
@@ -23859,21 +23923,28 @@ function Show-ResetarSa {
         $textoNomeSa = if ($sit.Nome -ne 'sa') { "o nome foi trocado para '$($sit.Nome)'" } else { 'existe' }
         & $escreverSa "Login sa: $textoNomeSa"
         & $escreverSa "  Situação: $(if ($sit.Desativado) { 'DESATIVADO' } else { 'habilitado' })$(if ($sit.Bloqueado) { ', BLOQUEADO por senha errada' })"
-        & $escreverSa "  Idioma padrão: $($sit.Idioma)$(if ($sit.Idioma -ne 'us_english') { ' (vai para us_english)' })"
-        & $escreverSa "  Política de senha do Windows: $(if ($sit.Politica) { 'ligada (vai ser desligada)' } else { 'desligada' })"
-        & $escreverSa "Autenticação do servidor: $(if ($sit.SoWindows) { 'SÓ WINDOWS - o sa não entra assim; vai para Misto (SQL e Windows), o que pede reiniciar o serviço do SQL' } else { 'Misto (SQL e Windows)' })"
-        if ($sit.OutrosLogins.Count -gt 0) { & $escreverSa "Outros usuários do SQL (não são mexidos): $($sit.OutrosLogins -join ', ')" }
+        & $escreverSa "  Idioma padrão: $($sit.Idioma)"
+        & $escreverSa "  Política de senha do Windows: $(if ($sit.Politica) { 'ligada' } else { 'desligada' })"
+        if ($sit.Sa2NaoSql) { & $escreverSa "Login sa2: existe, mas não é um usuário de SQL (é do Windows ou outro tipo)" }
+        elseif ($null -eq $sit.Sa2) { & $escreverSa "Login sa2: não existe" }
+        else {
+            & $escreverSa "Login sa2: existe"
+            & $escreverSa "  Situação: $(if ($sit.Sa2.Desativado) { 'DESATIVADO' } else { 'habilitado' })$(if ($sit.Sa2.Bloqueado) { ', BLOQUEADO por senha errada' }), $(if ($sit.Sa2.Admin) { 'administrador' } else { 'NÃO é administrador' })"
+            & $escreverSa "  Idioma padrão: $($sit.Sa2.Idioma)"
+        }
+        & $escreverSa "Autenticação do servidor: $(if ($sit.SoWindows) { 'SÓ WINDOWS - sa e sa2 não entram assim; as duas ações passam para Misto (SQL e Windows), o que pede reiniciar o serviço do SQL' } else { 'Misto (SQL e Windows)' })"
+        $outros = @($sit.OutrosLogins | Where-Object { $_ -notmatch '^sa2( |$)' })
+        if ($outros.Count -gt 0) { & $escreverSa "Outros usuários do SQL (não são mexidos): $($outros -join ', ')" }
         & $escreverSa ""
         if (-not $sit.SouAdmin) {
-            & $escreverSa "O usuário $($sit.ConectadoComo) não é administrador (sysadmin) do SQL, então não pode mexer no sa. Conecte com o sa2 (ou outro administrador)."
+            & $escreverSa "O usuário $($sit.ConectadoComo) não é administrador (sysadmin) do SQL, então não pode mexer no sa nem no sa2. Conecte com um administrador."
             return
         }
-        if ($sit.OutroSa -ne "") {
-            & $escreverSa "Já existe outro login chamado sa que não é o sa original. Esse caso precisa ser resolvido à mão no SSMS."
-            return
-        }
-        & $escreverSa "Pronto para deixar o sa no padrão: clique em DEIXAR SA PADRÃO."
-        $btnResetSa.Enabled = $true
+        if ($sit.OutroSa -ne "") { & $escreverSa "DEIXAR SA PADRÃO fica bloqueado: já existe outro login chamado sa que não é o sa original. Esse caso precisa ser resolvido à mão no SSMS." }
+        else { $btnResetSa.Enabled = $true }
+        if ($sit.Sa2NaoSql) { & $escreverSa "CRIAR / AJUSTAR SA2 fica bloqueado: o sa2 que existe não é um usuário de SQL. Resolva à mão no SSMS." }
+        else { $btnSa2.Enabled = $true }
+        if ($btnResetSa.Enabled -or $btnSa2.Enabled) { & $escreverSa "Escolha o que fazer: DEIXAR SA PADRÃO ou CRIAR / AJUSTAR SA2." }
     }
     $btnVerSa.Add_Click({
             & $travarSa $true
@@ -23882,67 +23953,91 @@ function Show-ResetarSa {
             finally { & $travarSa $false }
         })
 
-    $btnResetSa.Add_Click({
-            $sit = $estadoSa.Situacao
-            if ($null -eq $sit) { return }
+    # Roda uma das duas acoes: confirmacao, os comandos, autenticacao Mista se preciso e o teste do login no fim
+    $executarSa = {
+        param([string]$Qual)
+        $sit = $estadoSa.Situacao
+        if ($null -eq $sit) { return }
+        $ehSa = ($Qual -eq 'sa')
+        if ($ehSa) {
             $itens = @("habilitar o login sa", "senha: netcontroll", "idioma padrão: English (us_english)", "desligar a política de senha do Windows para o sa")
             if ($sit.Nome -ne "sa") { $itens = @("trocar o nome do login '$($sit.Nome)' de volta para sa (quem entra com '$($sit.Nome)' deixa de conseguir)") + $itens }
-            if ($sit.SoWindows) { $itens += "mudar a autenticação do servidor para Misto e REINICIAR o serviço do SQL (o sistema do cliente cai por alguns segundos)" }
-            $resp = [System.Windows.Forms.MessageBox]::Show($f, "Mudar o usuário sa em $($estadoSa.Servidor)?`r`n`r`n- $($itens -join "`r`n- ")`r`n`r`nO sa2 e os outros usuários não são mexidos. Se o sistema do cliente estiver configurado com o sa2, ele continua funcionando até você trocar a configuração para o sa.", $titulo, "YesNo", "Warning", "Button2")
-            if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "Resetar sa: cancelado na confirmação"; return }
-            Log-Message "INFO" "Resetar sa: confirmado pelo técnico em $($estadoSa.Servidor)"
-            & $travarSa $true
-            $con = $null
-            try {
-                $con = & $abrirConexaoSa
-                $r = Invoke-ResetarSa -Conexao $con -NomeAtual $sit.Nome -Renomear:($sit.Nome -ne "sa")
-                if (-not $r.Ok) { & $escreverSa $r.Mensagem; return }
-                & $escreverSa "sa habilitado, com a senha netcontroll e o idioma English."
-                if ($sit.SoWindows) {
-                    $cmdModo = $con.CreateCommand()
-                    $cmdModo.CommandTimeout = 30
-                    $cmdModo.CommandText = "EXEC master.dbo.xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2"
-                    Log-SqlBancoComando "Resetar sa" $cmdModo.CommandText "autenticação Mista"
-                    [void]$cmdModo.ExecuteNonQuery()
-                    & $escreverSa "Autenticação do servidor mudada para Misto (SQL e Windows)."
-                    $con.Dispose(); $con = $null
-                    try { [System.Data.SqlClient.SqlConnection]::ClearAllPools() } catch {}
-                    $servico = $(if ($sit.Instancia -eq 'MSSQLSERVER') { 'MSSQLSERVER' } else { "MSSQL`$$($sit.Instancia)" })
-                    $srvLocal = '^(\.|\(local\)|localhost|127\.0\.0\.1|' + [regex]::Escape($env:COMPUTERNAME) + ')([\\,]|$)'
-                    if ($estadoSa.Servidor -match $srvLocal -and $null -ne (Get-Service -Name $servico -ErrorAction SilentlyContinue)) {
-                        & $escreverSa "Reiniciando o serviço $servico..."
-                        try {
-                            Restart-Service -Name $servico -Force -ErrorAction Stop
-                            & $escreverSa "Serviço reiniciado."
-                        }
-                        catch { & $escreverSa "Não consegui reiniciar o serviço $servico ($($_.Exception.Message)). Reinicie pelos Serviços do Windows e teste de novo." }
+            $rodape = "O sa2 e os outros usuários não são mexidos. Se o sistema do cliente estiver configurado com o sa2, ele continua funcionando até você trocar a configuração para o sa."
+        }
+        elseif ($null -eq $sit.Sa2) {
+            $itens = @("criar o login sa2", "senha: netcontroll", "idioma padrão: English (us_english)", "administrador do SQL (sysadmin)")
+            $rodape = "O sa e os outros usuários não são mexidos."
+        }
+        else {
+            $itens = @("TROCAR A SENHA do sa2 que já existe para netcontroll", "idioma padrão: English (us_english)", "habilitar e deixar como administrador do SQL (sysadmin)", "desligar a política de senha do Windows para o sa2")
+            $rodape = "ATENÇÃO: se o sistema do cliente entra com o sa2 e outra senha, ele para de conectar até a configuração ser trocada para netcontroll. O sa e os outros usuários não são mexidos."
+        }
+        if ($sit.SoWindows) { $itens += "mudar a autenticação do servidor para Misto e REINICIAR o serviço do SQL (o sistema do cliente cai por alguns segundos)" }
+        $acao = if ($ehSa) { "Mudar o usuário sa" } elseif ($null -eq $sit.Sa2) { "Criar o usuário sa2" } else { "Ajustar o usuário sa2" }
+        $resp = [System.Windows.Forms.MessageBox]::Show($f, "$acao em $($estadoSa.Servidor)?`r`n`r`n- $($itens -join "`r`n- ")`r`n`r`n$rodape", $titulo, "YesNo", "Warning", "Button2")
+        if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "Usuários sa/sa2: $acao cancelado na confirmação"; return }
+        Log-Message "INFO" "Usuários sa/sa2: $acao, confirmado pelo técnico em $($estadoSa.Servidor)"
+        $loginAlvo = if ($ehSa) { "sa" } else { "sa2" }
+        & $travarSa $true
+        $con = $null
+        try {
+            $con = & $abrirConexaoSa
+            if ($ehSa) { $r = Invoke-ResetarSa -Conexao $con -NomeAtual $sit.Nome -Renomear:($sit.Nome -ne "sa") }
+            else { $r = Invoke-CriarSa2 -Conexao $con -Existe:($null -ne $sit.Sa2) }
+            if (-not $r.Ok) { & $escreverSa $r.Mensagem; return }
+            if ($ehSa) { & $escreverSa "sa habilitado, com a senha netcontroll e o idioma English." }
+            else { & $escreverSa "sa2 $(if ($null -eq $sit.Sa2) { 'criado' } else { 'ajustado' }): administrador, com a senha netcontroll e o idioma English." }
+            if ($sit.SoWindows) {
+                $cmdModo = $con.CreateCommand()
+                $cmdModo.CommandTimeout = 30
+                $cmdModo.CommandText = "EXEC master.dbo.xp_instance_regwrite N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 2"
+                Log-SqlBancoComando "Usuários sa/sa2" $cmdModo.CommandText "autenticação Mista"
+                [void]$cmdModo.ExecuteNonQuery()
+                & $escreverSa "Autenticação do servidor mudada para Misto (SQL e Windows)."
+                $con.Dispose(); $con = $null
+                try { [System.Data.SqlClient.SqlConnection]::ClearAllPools() } catch {}
+                $servico = $(if ($sit.Instancia -eq 'MSSQLSERVER') { 'MSSQLSERVER' } else { "MSSQL`$$($sit.Instancia)" })
+                $srvLocal = '^(\.|\(local\)|localhost|127\.0\.0\.1|' + [regex]::Escape($env:COMPUTERNAME) + ')([\\,]|$)'
+                if ($estadoSa.Servidor -match $srvLocal -and $null -ne (Get-Service -Name $servico -ErrorAction SilentlyContinue)) {
+                    & $escreverSa "Reiniciando o serviço $servico..."
+                    try {
+                        Restart-Service -Name $servico -Force -ErrorAction Stop
+                        & $escreverSa "Serviço reiniciado."
                     }
-                    else { & $escreverSa "Reinicie o serviço do SQL Server no servidor para valer a autenticação Mista." }
+                    catch { & $escreverSa "Não consegui reiniciar o serviço $servico ($($_.Exception.Message)). Reinicie pelos Serviços do Windows e teste de novo." }
                 }
-                $t = Test-SaPadrao -Servidor $estadoSa.Servidor
-                if ($t.Ok) {
+                else { & $escreverSa "Reinicie o serviço do SQL Server no servidor para valer a autenticação Mista." }
+            }
+            $t = Test-SaPadrao -Servidor $estadoSa.Servidor -Usuario $loginAlvo
+            if ($t.Ok) {
+                Log-Message "SUCESSO" "Usuários sa/sa2: $loginAlvo / netcontroll entrou em $($estadoSa.Servidor), idioma $($t.Idioma)"
+                & $escreverSa "Teste: entrou com $loginAlvo / netcontroll, idioma $($t.Idioma)."
+                if ($ehSa) {
                     Save-SqlUsuario "sa" -Senha $Script:SaSenhaPadrao
-                    Log-Message "SUCESSO" "Resetar sa: sa / netcontroll entrou em $($estadoSa.Servidor), idioma $($t.Idioma)"
-                    & $escreverSa "Teste: entrou com sa / netcontroll, idioma $($t.Idioma). As telas do banco do Preparador passam a usar o sa."
-                    & $escreverSa "Lembre de trocar o usuário para sa na configuração do sistema do cliente, se ela estiver com o sa2."
-                    [System.Windows.Forms.MessageBox]::Show($f, "Pronto: o sa entra com a senha netcontroll e idioma English.`r`n`r`nSe o sistema do cliente estiver configurado com o sa2, troque para o sa.", $titulo, "OK", "Information") | Out-Null
+                    & $escreverSa "As telas do banco do Preparador passam a usar o sa. Lembre de trocar o usuário para sa na configuração do sistema do cliente, se ela estiver com o sa2."
+                    $msgFim = "Pronto: o sa entra com a senha netcontroll e idioma English.`r`n`r`nSe o sistema do cliente estiver configurado com o sa2, troque para o sa."
                 }
-                else {
-                    Log-Message "ERRO" "Resetar sa: o teste com sa / netcontroll falhou - $($t.Mensagem)"
-                    & $escreverSa "O teste com sa / netcontroll falhou: $($t.Mensagem)"
-                }
+                else { $msgFim = "Pronto: o sa2 entra com a senha netcontroll e idioma English, como administrador do SQL." }
+                [System.Windows.Forms.MessageBox]::Show($f, $msgFim, $titulo, "OK", "Information") | Out-Null
             }
-            catch {
-                Log-Message "ERRO" "Resetar sa: erro - $(Get-TextoErroSql $_.Exception)"
-                & $escreverSa "Erro: $(Get-TextoErroSql $_.Exception)"
+            else {
+                Log-Message "ERRO" "Usuários sa/sa2: o teste com $loginAlvo / netcontroll falhou - $($t.Mensagem)"
+                & $escreverSa "O teste com $loginAlvo / netcontroll falhou: $($t.Mensagem)"
             }
-            finally {
-                if ($null -ne $con) { try { $con.Dispose() } catch {} }
-                & $travarSa $false
-                $estadoSa.Situacao = $null
-                & $escreverSa "Para conferir de novo, clique em CONECTAR E VERIFICAR."
-            }
-        })
+        }
+        catch {
+            Log-Message "ERRO" "Usuários sa/sa2: erro - $(Get-TextoErroSql $_.Exception)"
+            & $escreverSa "Erro: $(Get-TextoErroSql $_.Exception)"
+        }
+        finally {
+            if ($null -ne $con) { try { $con.Dispose() } catch {} }
+            & $travarSa $false
+            $estadoSa.Situacao = $null
+            & $escreverSa "Para conferir de novo ou fazer a outra ação, clique em CONECTAR E VERIFICAR."
+        }
+    }
+    $btnResetSa.Add_Click({ & $executarSa 'sa' })
+    $btnSa2.Add_Click({ & $executarSa 'sa2' })
     $f.Add_FormClosing({
             param($s, $e)
             if ($estadoSa.Ocupado) { $e.Cancel = $true }
@@ -25283,7 +25378,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.10"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.11"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26156,7 +26251,7 @@ Add-CopiarLinkAoBotao $bSqlMan "https://go.microsoft.com/fwlink/?linkid=866658" 
 # Vermelho: apaga coisas (o cliente com SQL de outro sistema precisa tirar antes de instalar o nosso)
 Add-Btn "Desinstalar SQL (tudo com SQL no nome)" "" "DESINSTALAR-SQL" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que já tem o SQL de outro sistema: mostra tudo que tem SQL no nome (de qualquer fabricante) e desinstala, primeiro as instâncias do SQL Server (pelo instalador do próprio SQL, sem janelas) e depois os programas. A pasta Microsoft SQL Server é renomeada como backup, com os bancos antigos dentro. Se o PC tiver o banco NetWebPDV, pede para digitar DESINSTALAR. No fim, reinicie o PC antes de instalar o SQL novo."
 Add-Btn "TOTVS: desativar ou desinstalar" "" "TOTVS" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que tinha o sistema da TOTVS (Food Service, PDV, DocFiscAll): mostra os serviços e programas dela. PARAR E DESATIVAR para os serviços e impede que liguem de novo (tem volta pelo REATIVAR). DESINSTALAR tira os programas pelo desinstalador deles (sem volta). Não mexe no SQL Server nem nos bancos."
-Add-Btn "Resetar usuário sa (netcontroll / English)" "" "RESETAR-SA" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que usa sa2 (ou outro usuário) e deve voltar para o sa: habilita o sa com a senha netcontroll e o idioma English. Conecta pelo usuário do Windows ou pelo sa2 com a senha dele, mostra como o sa está e só muda depois da confirmação. Não mexe no sa2 nem nos outros usuários. Se o SQL estiver só com autenticação do Windows, passa para Misto e reinicia o serviço do SQL."
+Add-Btn "Usuários sa / sa2 (netcontroll / English)" "" "RESETAR-SA" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Abre a janela dos usuários do SQL e você escolhe o que fazer. DEIXAR SA PADRÃO: para o cliente que usa sa2 voltar para o sa (habilita o sa com a senha netcontroll e o idioma English, sem mexer no sa2). CRIAR / AJUSTAR SA2: cria o sa2 como administrador, com a senha netcontroll e o idioma English (se já existe, troca a senha dele). Conecta pelo usuário do Windows ou por um administrador do SQL, mostra como estão o sa e o sa2 e só muda depois da confirmação. Se o SQL estiver só com autenticação do Windows, passa para Misto e reinicia o serviço do SQL."
 
 Add-Title "PROGRAMAS NETCONTROLL"
 Add-Btn "Concentrador (Instalador)" "" "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe" "Concentrador.exe" -Color $colorBlue -Help "Instalador automático do Concentrador XMenu."
@@ -26476,7 +26571,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.10 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.11 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26489,7 +26584,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.10"
+Log-Message "LOG" "NOVO NA v6.11"
+Log-Message "SUCESSO" "  Banco de dados: o botão do sa virou Usuários sa / sa2, com a opção nova CRIAR / AJUSTAR SA2 (cria o sa2 como administrador, com a senha netcontroll e o idioma English; pede confirmação)"
 Log-Message "SUCESSO" "  Banco de dados: novo botão Resetar usuário sa, para o cliente que usa sa2 voltar para o sa: habilita o sa com a senha netcontroll e o idioma English (pede confirmação e não mexe no sa2)"
 Log-Message "SUCESSO" "  Externos: o botão TEF HUB voltou a achar a versão mais nova da Elgin (ela mudou o nome do arquivo); se o GitHub limitar as consultas, procura pela página da pasta, e a versão de reserva agora é a 06.02.01"
 Log-Message "SUCESSO" "  Totem (ZIP): nova aba Ambiente, que prepara o Windows para o totem sem criar o atalho do Chrome: fundo em pé, ícones grandes para o toque, tira o atalho antigo do totem no Chrome da Inicialização e põe o programa do totem (exe) para abrir com o Windows (acha sozinho ou você escolhe)"
