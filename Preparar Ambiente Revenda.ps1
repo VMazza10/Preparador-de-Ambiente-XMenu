@@ -1,6 +1,6 @@
 ﻿# =============================================================================
 # PREPARADOR XMENU - VERSAO REVENDA
-# Baseado na v6.12
+# Baseado na v6.13
 # Alteracoes Revenda:
 #   - Wallpaper: um dos 3 fundos de revenda (Fundos/revenda-1..3.jpg), sorteado a cada preparo
 #   - Removido: Atalhos de Suporte e Pasta Netcontroll
@@ -23767,13 +23767,144 @@ function Test-SaPadrao {
     return $res
 }
 
+# -----------------------------------------------------------------------------
+# NETPDV.INI DO CONCENTRADOR: quando o cliente usa o sa2, o NetPDV.ini precisa da secao [Rede] com Usuario=sa2,
+# Senha=netcontroll e Servidor=<nome do PC>. Ao voltar para o sa, a secao [Rede] inteira sai (cabecalho e chaves).
+# So a [Rede] e mexida; o resto do arquivo, o encoding e o fim de linha ficam como estavam. Backup antes de gravar
+# em Arquivos Xmenu\Backup NetPDV.ini.
+# -----------------------------------------------------------------------------
+$Script:IniRedeChaves = @("Usuario", "Senha", "Servidor")
+
+function Get-NetPdvIni {
+    # Caminho do NetPDV.ini na pasta do Concentrador (a que estiver rodando, C:\netcontroll\concentrador ou
+    # C:\netcontroll). "" quando nao acha.
+    foreach ($pastaIni in (Get-PastasLicencaNetControll)) {
+        $arqIni = Join-Path $pastaIni "NetPDV.ini"
+        if (Test-Path -LiteralPath $arqIni -PathType Leaf) { return $arqIni }
+    }
+    return ""
+}
+
+function Read-ArquivoIni {
+    # Le o texto e guarda como o arquivo estava gravado: BOM (UTF-8 ou UTF-16) ou ANSI sem BOM.
+    param([string]$Caminho)
+    $bytes = [System.IO.File]::ReadAllBytes($Caminho)
+    $bom = [byte[]]@()
+    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) { $enc = New-Object System.Text.UTF8Encoding($false); $bom = [byte[]]@(0xEF, 0xBB, 0xBF) }
+    elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) { $enc = New-Object System.Text.UnicodeEncoding($false, $false); $bom = [byte[]]@(0xFF, 0xFE) }
+    elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) { $enc = New-Object System.Text.UnicodeEncoding($true, $false); $bom = [byte[]]@(0xFE, 0xFF) }
+    else { $enc = [System.Text.Encoding]::GetEncoding(1252) }
+    $texto = $enc.GetString($bytes, $bom.Length, $bytes.Length - $bom.Length)
+    return [pscustomobject]@{ Texto = $texto; Encoding = $enc; Bom = $bom }
+}
+
+function Write-ArquivoIni {
+    param([string]$Caminho, $Lido, [string]$Texto)
+    $corpo = $Lido.Encoding.GetBytes($Texto)
+    $tudo = New-Object byte[] ($Lido.Bom.Length + $corpo.Length)
+    [System.Array]::Copy($Lido.Bom, 0, $tudo, 0, $Lido.Bom.Length)
+    [System.Array]::Copy($corpo, 0, $tudo, $Lido.Bom.Length, $corpo.Length)
+    [System.IO.File]::WriteAllBytes($Caminho, $tudo)
+}
+
+function Get-IniRede {
+    # Chaves da secao [Rede] (Usuario, Senha, Servidor...) num hashtable sem diferenca de maiuscula. Vazio se nao tem.
+    param([string]$Texto)
+    $res = @{}
+    $naRede = $false
+    foreach ($linha in ($Texto -split "\r?\n")) {
+        if ($linha -match '^\s*\[([^\]]*)\]') { $naRede = ($Matches[1].Trim() -ieq 'Rede'); continue }
+        if ($naRede -and $linha -match '^\s*([^=;#]+?)\s*=(.*)$') { $res[$Matches[1]] = $Matches[2].Trim() }
+    }
+    return $res
+}
+
+function Update-TextoIniRede {
+    # Devolve o texto do ini com a [Rede] ajustada. -Valores (ordenado): grava essas chaves logo abaixo do [Rede]
+    # (cria a secao no fim se nao existir), trocando Usuario/Senha/Servidor que ja estivessem la. Sem -Valores: tira a
+    # secao [Rede] inteira (cabecalho e tudo que esta nela). O resto das linhas e o fim de linha (CRLF ou LF) nao mudam.
+    param([string]$Texto, [System.Collections.Specialized.OrderedDictionary]$Valores = $null)
+    $nl = if ($Texto -match "`r`n") { "`r`n" } elseif ($Texto -match "`n") { "`n" } else { "`r`n" }
+    $padraoChave = '^\s*(' + (($Script:IniRedeChaves | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\s*='
+    $saida = New-Object System.Collections.Generic.List[string]
+    $naRede = $false
+    if ($Texto -ne "") {
+        foreach ($l in ($Texto -split "\r?\n")) {
+            if ($l -match '^\s*\[([^\]]*)\]') {
+                $naRede = ($Matches[1].Trim() -ieq 'Rede')
+                if ($naRede -and $null -eq $Valores) { continue }
+            }
+            elseif ($naRede) {
+                if ($null -eq $Valores) { continue }
+                if ($l -imatch $padraoChave) { continue }
+            }
+            $saida.Add($l)
+        }
+    }
+    # Fim do arquivo com quebra de linha: o split deixa um "" no fim, que precisa continuar sendo o ultimo
+    $temFinal = ($Texto -match "\n$")
+    if ($temFinal -and $saida.Count -gt 0 -and $saida[$saida.Count - 1] -eq "") { $saida.RemoveAt($saida.Count - 1) }
+    if ($null -ne $Valores) {
+        $novas = [string[]]@($Valores.Keys | ForEach-Object { "$_=$($Valores[$_])" })
+        $idx = -1
+        for ($i = 0; $i -lt $saida.Count; $i++) { if ($saida[$i] -match '^\s*\[\s*Rede\s*\]') { $idx = $i; break } }
+        if ($idx -ge 0) { $saida.InsertRange($idx + 1, $novas) }
+        else {
+            $saida.Add("[Rede]")
+            $saida.AddRange($novas)
+        }
+    }
+    $novo = [string]::Join($nl, $saida.ToArray())
+    if ($temFinal -and $saida.Count -gt 0) { $novo += $nl }
+    return $novo
+}
+
+function Get-ServidorIniSa2 {
+    # Valor do Servidor no NetPDV.ini: o nome deste PC (onde esta o SQL), com a instancia quando ela tem nome
+    param([string]$Instancia)
+    if ("$Instancia" -eq "" -or $Instancia -eq "MSSQLSERVER") { return $env:COMPUTERNAME }
+    return "$env:COMPUTERNAME\$Instancia"
+}
+
+function Set-NetPdvIniRede {
+    # -Sa2: grava Usuario=sa2, Senha=netcontroll e Servidor na [Rede]. Sem -Sa2: tira a [Rede] inteira (volta para o sa).
+    # Backup antes de gravar. Devolve @{ Ok; Caminho; Mudou; Backup; Mensagem }.
+    param([switch]$Sa2, [string]$Servidor = "")
+    $res = [pscustomobject]@{ Ok = $false; Caminho = ""; Mudou = $false; Backup = ""; Mensagem = "" }
+    $arqIni = Get-NetPdvIni
+    if ($arqIni -eq "") { $res.Mensagem = "Não achei o NetPDV.ini (procurei em $((Get-PastasLicencaNetControll) -join ', '))."; return $res }
+    $res.Caminho = $arqIni
+    try {
+        $lido = Read-ArquivoIni $arqIni
+        if ($Sa2) {
+            $valores = [ordered]@{ Usuario = "sa2"; Senha = $Script:SaSenhaPadrao; Servidor = $Servidor }
+            $novo = Update-TextoIniRede -Texto $lido.Texto -Valores $valores
+        }
+        else { $novo = Update-TextoIniRede -Texto $lido.Texto }
+        if ($novo -ceq $lido.Texto) { $res.Ok = $true; return $res }
+        $pastaBkp = Join-Path $Script:DownloadFolder "Backup NetPDV.ini"
+        if (-not (Test-Path -LiteralPath $pastaBkp)) { New-Item -Path $pastaBkp -ItemType Directory -Force | Out-Null }
+        $res.Backup = Join-Path $pastaBkp ("NetPDV_{0}.ini" -f (Get-Date -Format "yyyyMMdd_HHmmss_fff"))
+        Copy-Item -LiteralPath $arqIni -Destination $res.Backup -Force -ErrorAction Stop
+        Write-ArquivoIni -Caminho $arqIni -Lido $lido -Texto $novo
+        $res.Mudou = $true
+        $res.Ok = $true
+        Log-Message "INFO" "NetPDV.ini: $(if ($Sa2) { "[Rede] gravada com Usuario=sa2, Senha=*** e Servidor=$Servidor" } else { 'secao [Rede] tirada (volta para o sa)' }) em $arqIni (backup: $($res.Backup))"
+    }
+    catch {
+        $res.Mensagem = "Não consegui gravar o $arqIni : $($_.Exception.Message)"
+        Log-Message "ERRO" "NetPDV.ini: $($res.Mensagem)"
+    }
+    return $res
+}
+
 function Show-ResetarSa {
     # Botao "Usuário sa / sa2 do SQL". Ao abrir, ja conecta sozinho (usuario do Windows, depois o usuario guardado e o
     # sa / sa2 com netcontroll) e mostra como estao o sa e o sa2. Dois botoes grandes: VOLTAR PARA O SA e CRIAR O SA2.
     # Usuario e senha so aparecem se nenhuma dessas entradas funcionar. Nada muda sem confirmacao.
     param($Button)
     $titulo = "Usuário sa / sa2 do SQL"
-    $f = New-ToolForm $titulo 760 560
+    $f = New-ToolForm $titulo 760 590
     New-ToolLabel $f "Usuário sa / sa2 do SQL" 20 16 12 -Negrito | Out-Null
     New-ToolLabel $f "Os dois ficam com a senha netcontroll e o idioma English. Nada muda sem você confirmar." 20 44 9.5 -Cor $Script:UiSuave | Out-Null
 
@@ -23794,11 +23925,11 @@ function Show-ResetarSa {
 
     # Situacao atual (sa e sa2), em letra grande
     $lblSitSa = New-ToolLabel $f "Conectando no SQL Server..." 20 80 10.5 -W 700
-    $lblSitSa.Height = 54
+    $lblSitSa.Height = 78
 
     # Entrada manual: escondida, so aparece se nao der para entrar sozinho
     $pnlLoginSa = New-Object System.Windows.Forms.Panel
-    $pnlLoginSa.Location = New-Object System.Drawing.Point(20, 136)
+    $pnlLoginSa.Location = New-Object System.Drawing.Point(20, 160)
     $pnlLoginSa.Size = New-Object System.Drawing.Size(700, 64)
     $pnlLoginSa.BackColor = $Script:UiCartao
     $pnlLoginSa.Visible = $false
@@ -23820,13 +23951,13 @@ function Show-ResetarSa {
     $btnEntrarSa = New-ToolButton $pnlLoginSa "ENTRAR" 430 29 120 28 $Script:UiAzul $null "Entra com esse usuário e senha."
 
     # As duas acoes, cada uma com a explicacao embaixo
-    $btnResetSa = New-ToolButton $f "VOLTAR PARA O SA" 20 212 340 52 $Script:UiAzul $null ""
+    $btnResetSa = New-ToolButton $f "VOLTAR PARA O SA" 20 236 340 52 $Script:UiAzul $null ""
     $btnResetSa.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-    $lblResetSa = New-ToolLabel $f "Para o cliente que usa sa2 e deve voltar para o sa: habilita o sa com a senha netcontroll. O sa2 não é mexido." 20 270 9 -Cor $Script:UiSuave -W 340
+    $lblResetSa = New-ToolLabel $f "Para o cliente que usa sa2 e deve voltar para o sa: habilita o sa com a senha netcontroll e tira a [Rede] do NetPDV.ini. O sa2 não é mexido." 20 294 9 -Cor $Script:UiSuave -W 340
     $lblResetSa.Height = 40
-    $btnSa2 = New-ToolButton $f "CRIAR O SA2" 380 212 340 52 $Script:UiAzul $null ""
+    $btnSa2 = New-ToolButton $f "CRIAR O SA2" 380 236 340 52 $Script:UiAzul $null ""
     $btnSa2.Font = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-    $lblSa2 = New-ToolLabel $f "Cria o sa2 como administrador do SQL, com a senha netcontroll. O sa não é mexido." 380 270 9 -Cor $Script:UiSuave -W 340
+    $lblSa2 = New-ToolLabel $f "Cria o sa2 como administrador do SQL, com a senha netcontroll, e põe o sa2 na [Rede] do NetPDV.ini. O sa não é mexido." 380 294 9 -Cor $Script:UiSuave -W 340
     $lblSa2.Height = 40
     $btnResetSa.Enabled = $false
     $btnSa2.Enabled = $false
@@ -23836,14 +23967,14 @@ function Show-ResetarSa {
     $txtLogSa.Multiline = $true
     $txtLogSa.ReadOnly = $true
     $txtLogSa.ScrollBars = 'Vertical'
-    $txtLogSa.Location = New-Object System.Drawing.Point(20, 318)
-    $txtLogSa.Size = New-Object System.Drawing.Size(700, 140)
+    $txtLogSa.Location = New-Object System.Drawing.Point(20, 342)
+    $txtLogSa.Size = New-Object System.Drawing.Size(700, 136)
     $txtLogSa.Anchor = 'Top, Left, Right, Bottom'
     $txtLogSa.BackColor = [System.Drawing.Color]::FromArgb(20, 24, 34)
     $txtLogSa.ForeColor = $Script:UiTexto
     $txtLogSa.BorderStyle = 'FixedSingle'
     [void]$f.Controls.Add($txtLogSa)
-    $btnFecharSa = New-ToolButton $f "FECHAR" 580 468 140 34 $Script:UiCinza $null ""
+    $btnFecharSa = New-ToolButton $f "FECHAR" 580 488 140 34 $Script:UiCinza $null ""
     $btnFecharSa.Anchor = 'Right, Bottom'
     $btnFecharSa.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $f.CancelButton = $btnFecharSa
@@ -23876,14 +24007,22 @@ function Show-ResetarSa {
         }
         $lblSitSa.ForeColor = $Script:UiTexto
         $lblSitSa.Text = "sa:  $textoSa`r`nsa2:  $textoSa2"
+        $arqIni = Get-NetPdvIni
+        if ($arqIni -eq "") { $lblSitSa.Text += "`r`nNetPDV.ini:  não achei na pasta do Concentrador" }
+        else {
+            $redeIni = @{}
+            try { $redeIni = Get-IniRede (Read-ArquivoIni $arqIni).Texto } catch {}
+            if ("$($redeIni['Usuario'])" -ne "") { $lblSitSa.Text += "`r`nNetPDV.ini:  usa o $($redeIni['Usuario'])$(if ("$($redeIni['Servidor'])" -ne '') { " no servidor $($redeIni['Servidor'])" })" }
+            else { $lblSitSa.Text += "`r`nNetPDV.ini:  sem [Rede] (usa o sa)" }
+        }
         if ($sit.SoWindows) { $lblSitSa.Text += "`r`nO SQL só aceita usuário do Windows: ao confirmar, passa para Misto e reinicia o serviço do SQL." }
         if ($null -eq $sit.Sa2) {
             $btnSa2.Text = "CRIAR O SA2"
-            $lblSa2.Text = "Cria o sa2 como administrador do SQL, com a senha netcontroll. O sa não é mexido."
+            $lblSa2.Text = "Cria o sa2 como administrador do SQL, com a senha netcontroll, e põe o sa2 na [Rede] do NetPDV.ini. O sa não é mexido."
         }
         else {
             $btnSa2.Text = "REFAZER O SA2"
-            $lblSa2.Text = "O sa2 já existe: troca a senha dele para netcontroll e deixa como administrador. O sa não é mexido."
+            $lblSa2.Text = "O sa2 já existe: troca a senha dele para netcontroll, deixa como administrador e põe o sa2 na [Rede] do NetPDV.ini."
         }
         $btnResetSa.Enabled = ($sit.OutroSa -eq "")
         $btnSa2.Enabled = (-not $sit.Sa2NaoSql)
@@ -23982,10 +24121,15 @@ function Show-ResetarSa {
         if ($ehSa) {
             $pergunta = "Voltar para o sa?`r`n`r`nO sa fica habilitado, com a senha netcontroll e o idioma English."
             if ($sit.Nome -ne "sa") { $pergunta += "`r`n`r`nO login '$($sit.Nome)' volta a se chamar sa: quem entra com '$($sit.Nome)' deixa de conseguir." }
-            $pergunta += "`r`n`r`nO sa2 continua funcionando. Depois, troque a configuração do sistema do cliente para o sa."
+            $pergunta += "`r`n`r`nO sa2 continua existindo e funcionando."
         }
         elseif ($null -eq $sit.Sa2) { $pergunta = "Criar o sa2?`r`n`r`nEle fica como administrador do SQL, com a senha netcontroll e o idioma English." }
         else { $pergunta = "Refazer o sa2?`r`n`r`nA senha dele passa a ser netcontroll, com o idioma English e como administrador.`r`n`r`nATENÇÃO: se o sistema do cliente entra com o sa2 e outra senha, ele para de conectar até você trocar a senha na configuração." }
+        $arqIniConf = Get-NetPdvIni
+        if ($arqIniConf -ne "") {
+            if ($ehSa) { $pergunta += "`r`n`r`nNo $arqIniConf sai a seção [Rede] (Usuario, Senha e Servidor do sa2)." }
+            else { $pergunta += "`r`n`r`nNo $arqIniConf a seção [Rede] fica com:`r`nUsuario=sa2`r`nSenha=netcontroll`r`nServidor=$(Get-ServidorIniSa2 $sit.Instancia)" }
+        }
         if ($sit.SoWindows) { $pergunta += "`r`n`r`nO SQL também passa a aceitar usuário e senha (modo Misto), e o serviço do SQL é reiniciado: o sistema do cliente cai por alguns segundos." }
         $resp = [System.Windows.Forms.MessageBox]::Show($f, $pergunta, $titulo, "YesNo", "Question", "Button2")
         if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { Log-Message "CANCEL" "Usuário sa/sa2: $Qual cancelado na confirmação"; return }
@@ -24023,9 +24167,17 @@ function Show-ResetarSa {
                 Log-Message "SUCESSO" "Usuário sa/sa2: $loginAlvo / netcontroll entrou em $($estadoSa.Servidor), idioma $($t.Idioma)"
                 if ($ehSa) {
                     Save-SqlUsuario "sa" -Senha $Script:SaSenhaPadrao
-                    & $escreverSa "Pronto: o sa entra com a senha netcontroll (idioma $($t.Idioma)). Troque a configuração do sistema do cliente para o sa, se ela estiver com o sa2."
+                    & $escreverSa "Pronto: o sa entra com a senha netcontroll (idioma $($t.Idioma))."
                 }
                 else { & $escreverSa "Pronto: o sa2 entra com a senha netcontroll (idioma $($t.Idioma)) e é administrador do SQL." }
+                # NetPDV.ini do Concentrador: sa2 grava a [Rede], sa tira
+                $ri = if ($ehSa) { Set-NetPdvIniRede } else { Set-NetPdvIniRede -Sa2 -Servidor (Get-ServidorIniSa2 $sit.Instancia) }
+                if (-not $ri.Ok) { & $escreverSa "NetPDV.ini não foi mexido: $($ri.Mensagem)" }
+                elseif (-not $ri.Mudou) { & $escreverSa "NetPDV.ini já estava certo ($($ri.Caminho))." }
+                else {
+                    & $escreverSa "NetPDV.ini $(if ($ehSa) { 'sem a seção [Rede]' } else { 'com a [Rede] do sa2' }) ($($ri.Caminho)). Backup em $($ri.Backup)."
+                    & $escreverSa "Feche e abra o Concentrador para ele ler o NetPDV.ini de novo."
+                }
             }
             else {
                 Log-Message "ERRO" "Usuário sa/sa2: o teste com $loginAlvo / netcontroll falhou - $($t.Mensagem)"
@@ -25317,7 +25469,7 @@ $formWidth = if ($screen.Width -lt 1000) { 900 } else { 1000 }
 $formHeight = if ($screen.Height -lt 800) { 700 } else { 800 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.12 - REVENDA"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.13 - REVENDA"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26190,7 +26342,7 @@ Add-CopiarLinkAoBotao $bSqlMan "https://go.microsoft.com/fwlink/?linkid=866658" 
 # Vermelho: apaga coisas (o cliente com SQL de outro sistema precisa tirar antes de instalar o nosso)
 Add-Btn "Desinstalar SQL (tudo com SQL no nome)" "" "DESINSTALAR-SQL" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que já tem o SQL de outro sistema: mostra tudo que tem SQL no nome (de qualquer fabricante) e desinstala, primeiro as instâncias do SQL Server (pelo instalador do próprio SQL, sem janelas) e depois os programas. A pasta Microsoft SQL Server é renomeada como backup, com os bancos antigos dentro. Se o PC tiver o banco NetWebPDV, pede para digitar DESINSTALAR. No fim, reinicie o PC antes de instalar o SQL novo."
 Add-Btn "TOTVS: desativar ou desinstalar" "" "TOTVS" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Para o cliente que tinha o sistema da TOTVS (Food Service, PDV, DocFiscAll): mostra os serviços e programas dela. PARAR E DESATIVAR para os serviços e impede que liguem de novo (tem volta pelo REATIVAR). DESINSTALAR tira os programas pelo desinstalador deles (sem volta). Não mexe no SQL Server nem nos bancos."
-Add-Btn "Usuário sa / sa2 do SQL" "" "RESETAR-SA" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Volta o cliente para o sa ou cria o sa2, os dois com a senha netcontroll e o idioma English. A janela já conecta sozinha, mostra como estão o sa e o sa2 e tem dois botões: VOLTAR PARA O SA (não mexe no sa2) e CRIAR O SA2 (administrador do SQL; não mexe no sa). Pede confirmação antes de mudar."
+Add-Btn "Usuário sa / sa2 do SQL" "" "RESETAR-SA" "" -Color ([System.Drawing.Color]::FromArgb(120, 35, 35)) -Help "Volta o cliente para o sa ou cria o sa2, os dois com a senha netcontroll e o idioma English. A janela já conecta sozinha, mostra como estão o sa, o sa2 e o NetPDV.ini e tem dois botões: VOLTAR PARA O SA (tira a [Rede] do NetPDV.ini; não mexe no sa2) e CRIAR O SA2 (administrador do SQL; grava Usuario=sa2, Senha e Servidor na [Rede] do NetPDV.ini). Backup do ini antes de gravar. Pede confirmação antes de mudar."
 
 Add-Title "PROGRAMAS NETCONTROLL"
 Add-Btn "Concentrador (Instalador)" "" "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe" "Concentrador.exe" -Color $colorBlue -Help "Instalador automático do Concentrador XMenu."
@@ -26507,7 +26659,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.12 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.13 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26520,7 +26672,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.12"
+Log-Message "LOG" "NOVO NA v6.13"
+Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
 Log-Message "SUCESSO" "  Banco de dados: o botão virou Usuário sa / sa2 do SQL, com janela mais simples: já conecta sozinha, mostra como estão o sa e o sa2 e tem dois botões grandes, VOLTAR PARA O SA e CRIAR O SA2 (usuário e senha só aparecem se não der para entrar sozinho)"
 Log-Message "SUCESSO" "  Banco de dados: o botão do sa virou Usuários sa / sa2, com a opção nova CRIAR / AJUSTAR SA2 (cria o sa2 como administrador, com a senha netcontroll e o idioma English; pede confirmação)"
 Log-Message "SUCESSO" "  Banco de dados: novo botão Resetar usuário sa, para o cliente que usa sa2 voltar para o sa: habilita o sa com a senha netcontroll e o idioma English (pede confirmação e não mexe no sa2)"
