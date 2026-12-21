@@ -23014,7 +23014,9 @@ function Wait-InstaladorTerminar {
     # (o InstallAware extrai la) e o setup do SQL Server, clicando sozinho nos botoes de avancar das janelas deles.
     # Sem travar a tela. Com -Teste (ClickOnce), espera ate o Teste dizer que instalou. Devolve 'ok', 'pular' (botao PULAR) ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados.
     param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null, [scriptblock]$Teste = $null, [switch]$ClickOnce)
-    $setupSql = '(?i)^(setup|setup100|ScenarioEngine|SqlSetupBootstrapper|LandingPage|msiexec)$'
+    # Sem msiexec: o servico do Windows Installer continua aberto varios minutos depois de terminar (prendia a espera);
+    # o instalador InstallAware ja espera o MSI dele terminar antes de fechar
+    $setupSql = '(?i)^(setup|setup100|ScenarioEngine|SqlSetupBootstrapper|LandingPage)$'
     $inicio = (Get-Date).AddSeconds(-5)
     $temp = [System.IO.Path]::GetTempPath().TrimEnd('\')
     $relogio = [System.Diagnostics.Stopwatch]::StartNew()
@@ -23151,6 +23153,8 @@ function Install-ServidorCompleto {
 
     $fim = 'ok'
     $problemas = @()
+    $instalados = @()
+    $pulados = @()
     try {
         $f.Show()
 
@@ -23161,6 +23165,7 @@ function Install-ServidorCompleto {
             if ($p.Teste -and (& $p.Teste)) {
                 $linhas[$p.Id].Text = "✔  $($p.Nome) (já estava instalado)"; $linhas[$p.Id].ForeColor = 'White'
                 Log-Message "INFO" "Servidor completo: $($p.Nome) já está instalado, pulando"
+                $pulados += $p.Nome
                 continue
             }
             if ($p.OpenVspe) { continue }
@@ -23246,6 +23251,7 @@ function Install-ServidorCompleto {
                     if ($ok) {
                         $l.Text = "✔  $($p.Nome)"; $l.ForeColor = 'White'
                         Log-Message "SUCESSO" "Servidor completo: $($p.Nome) instalado"
+                        $instalados += $p.Nome
                         break
                     }
                     Log-Message "ERRO" "Servidor completo: não confirmei a instalação do $($p.Nome) (tentativa $tentativa)"
@@ -23281,16 +23287,27 @@ function Install-ServidorCompleto {
         if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Pronto." }
     }
 
-    $nomes = ($passos | ForEach-Object { $_.Nome }) -join ", "
+    # Resumo separando o que instalou agora do que ja estava instalado (pulado)
+    $resumo = @()
+    if ($instalados.Count -gt 0) { $resumo += "Instalado agora: $($instalados -join ', ')" }
+    if ($pulados.Count -gt 0) { $resumo += "Já estava instalado: $($pulados -join ', ')" }
+    $textoResumo = $resumo -join "`n`n"
     if ($fim -eq 'ok' -and $problemas.Count -eq 0) {
-        Set-ButtonDone -Button $Button -Label "CONCLUÍDO" -Nome $textoBotao
-        Log-Message "SUCESSO" "Servidor completo: tudo instalado ($nomes)"
-        [System.Windows.Forms.MessageBox]::Show("Servidor pronto.`n`nInstalado: $nomes", "Servidor completo", "OK", "Information") | Out-Null
+        if ($instalados.Count -eq 0) {
+            Set-ButtonDone -Button $Button -Label "JÁ INSTALADO" -Nome $textoBotao
+            Log-Message "INFO" "Servidor completo: nada para instalar ($($pulados -join ', ') já estava instalado)"
+            [System.Windows.Forms.MessageBox]::Show("Nada foi instalado: tudo o que você marcou já estava instalado.`n`n$textoResumo", "Servidor completo", "OK", "Information") | Out-Null
+        }
+        else {
+            Set-ButtonDone -Button $Button -Label "CONCLUÍDO" -Nome $textoBotao
+            Log-Message "SUCESSO" "Servidor completo: concluído. $($resumo -join '. ')"
+            [System.Windows.Forms.MessageBox]::Show("Servidor pronto.`n`n$textoResumo", "Servidor completo", "OK", "Information") | Out-Null
+        }
     }
     elseif ($fim -eq 'ok') {
         Set-ButtonDone -Button $Button -Label "COM AVISOS" -Kind 'cancel' -Nome $textoBotao
         foreach ($pr in $problemas) { Log-Message "ERRO" "Servidor completo: $pr" }
-        [System.Windows.Forms.MessageBox]::Show("Terminou, mas confira:`n`n- $($problemas -join "`n- ")", "Servidor completo", "OK", "Warning") | Out-Null
+        [System.Windows.Forms.MessageBox]::Show("Terminou, mas confira:`n`n- $($problemas -join "`n- ")$(if ($textoResumo -ne '') { "`n`n$textoResumo" })", "Servidor completo", "OK", "Warning") | Out-Null
     }
     else {
         Set-ButtonDone -Button $Button -Label $(if ($fim -eq 'erro') { "FALHOU" } else { "PARADO" }) -Kind $(if ($fim -eq 'erro') { 'erro' } else { 'cancel' }) -Nome $textoBotao
