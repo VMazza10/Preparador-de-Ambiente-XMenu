@@ -22764,36 +22764,67 @@ function Install-VSPE-Combined {
 
 # -----------------------------------------------------------------------------
 # SERVIDOR COMPLETO
-# Servidor novo: baixa os instaladores e abre um de cada vez, na ordem, esperando o anterior terminar. O tecnico
-# continua clicando em INICIAR / AVANCAR em cada instalador; o Preparador so espera a janela dele fechar (o processo
-# e tudo o que ele abriu) e abre o proximo. Passo novo: acrescentar uma linha em Get-PassosServidorCompleto.
+# Servidor novo: o tecnico marca os opcionais, o Preparador baixa tudo e instala um de cada vez, na ordem, sem janelas
+# quando o instalador aceita (os da NetControll sao InstallAware: /s = silencioso). Depois de cada um confere se
+# instalou; se nao der para confirmar, oferece abrir o instalador normal (com janelas). Passo novo: uma linha em
+# Get-PassosServidorCompleto. Teste = scriptblock que devolve $true quando o programa ja esta instalado.
 # -----------------------------------------------------------------------------
+function Test-ProgramaInstalado {
+    # Procura nos Programas e Recursos (64 e 32 bits, de todos e do usuario) pelo nome exibido
+    param([string]$Padrao)
+    foreach ($raiz in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')) {
+        foreach ($k in @(Get-ChildItem -Path $raiz -ErrorAction SilentlyContinue)) {
+            $nome = "$((Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue).DisplayName)"
+            if ($nome -ne "" -and $nome -match $Padrao) { return $true }
+        }
+    }
+    return $false
+}
+
+function Test-SqlServerInstalado {
+    return (@(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*' }).Count -gt 0)
+}
+
 function Get-PassosServidorCompleto {
     @(
-        @{ Nome = "SQL Server 2019"; Url = "https://www.netcontroll.com.br/util/instaladores/netpdv/SQL2019.exe"; Arquivo = "SQL2019.exe"; Dica = "Na janela do SQL, clique em INICIAR e espere ele terminar."; ConfereSql = $true },
-        @{ Nome = "Concentrador"; Url = "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe"; Arquivo = "Concentrador.exe"; Dica = "Siga a janela do instalador do Concentrador até o fim." },
-        @{ Nome = "NetPDV"; Url = "https://netcontroll.com.br/util/instaladores/netpdv/1.3/55/0/NetPDV.exe"; Arquivo = "NetPDV.exe"; Dica = "Siga a janela do instalador do NetPDV até o fim." },
-        @{ Nome = "TecnoSpeed NFC-e"; Url = "https://netcontroll.com.br/util/instaladores/NFCE/11.1.7.27/InstaladorNFCe.exe"; Arquivo = "InstaladorNFCe.exe"; Dica = "Siga a janela do instalador da NFC-e até o fim."; FechaSistema = $true }
+        @{ Id = "SQL"; Nome = "SQL Server 2019"; Url = "https://www.netcontroll.com.br/util/instaladores/netpdv/SQL2019.exe"; Arquivo = "SQL2019.exe"; Args = "/s"; Obrigatorio = $true
+            Teste = { Test-SqlServerInstalado } },
+        @{ Id = "CONC"; Nome = "Concentrador"; Url = "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe"; Arquivo = "Concentrador.exe"; Args = "/s"; Obrigatorio = $true
+            Teste = { (Test-ProgramaInstalado '(?i)^Concentrador') -or [bool](Find-ProgramaNetControll -Pasta "C:\Netcontroll" -Nome "Concentrador.exe") } },
+        @{ Id = "PDV"; Nome = "NetPDV"; Url = "https://netcontroll.com.br/util/instaladores/netpdv/1.3/55/0/NetPDV.exe"; Arquivo = "NetPDV.exe"; Args = "/s"; Obrigatorio = $true
+            Teste = { (Test-ProgramaInstalado '(?i)^NetPDV') -or (Test-Path -LiteralPath "C:\Netcontroll\NetPDV\NetPDV.exe") } },
+        @{ Id = "NFCE"; Nome = "TecnoSpeed NFC-e"; Url = "https://netcontroll.com.br/util/instaladores/NFCE/11.1.7.27/InstaladorNFCe.exe"; Arquivo = "InstaladorNFCe.exe"; Args = "/s"; Obrigatorio = $true; FechaSistema = $true
+            Teste = { Test-ProgramaInstalado '(?i)NFC-?e' } },
+        @{ Id = "LINK"; Nome = "Link XMenu"; Url = "https://netcontroll.com.br/util/instaladores/LinkXMenu/10/11/LinkXMenu.exe"; Arquivo = "LinkXMenu.exe"; Args = "/s"
+            Teste = { Test-ProgramaInstalado '(?i)^Link ?XMenu' } },
+        # XBot e XTag: instalador ClickOnce (sem modo silencioso): abre a janela e o tecnico clica em Instalar
+        @{ Id = "XBOT"; Nome = "XBot"; Url = "https://aws.netcontroll.com.br/XBotClient/setup.exe"; Arquivo = "XBotSetup.exe"; Args = ""
+            Teste = { Test-ProgramaInstalado '(?i)XBot' } },
+        @{ Id = "XTAG"; Nome = "XTag Client 2.0"; Url = "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe"; Arquivo = "XTagSetup.exe"; Args = ""
+            Teste = { Test-ProgramaInstalado '(?i)XTag' } },
+        # OpenVSPE: ZIP com o programa pronto; extrai e abre (nao espera fechar, ele fica aberto)
+        @{ Id = "VSPE"; Nome = "OpenVSPE"; OpenVspe = $true }
     )
 }
 
 function Wait-InstaladorTerminar {
-    # Espera o instalador e tudo o que ele abriu (setup.exe do SQL, .tmp do Inno Setup, msiexec...) fecharem, sem
-    # travar a tela. Os programas NetControll que o instalador abre no fim nao contam (senao esperaria o NetPDV fechar).
-    # Devolve 'ok', 'pular' (botao JA TERMINOU) ou 'parar'.
-    param([System.Diagnostics.Process]$Processo, $Janela)
+    # Espera o instalador e tudo o que ele abriu (setup.exe do SQL, msiexec...) fecharem, sem travar a tela. Os
+    # programas NetControll que o instalador abre no fim nao contam (senao esperaria o NetPDV fechar).
+    # Devolve 'ok' ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados (para mostrar o relogio).
+    param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null)
     $ignorar = '(?i)^(Concentrador|NetStart|NetServidor|NetTerminal|NetPrint|NetPDV|LinkXMenu|XMenu|AutoAtendimento.*|TabletCardapio|KDSMonitor|XBot.*|XTag.*|explorer|notepad|msedge|chrome|iexplore)\.exe$'
     $inicio = (Get-Date).AddSeconds(-5)
+    $relogio = [System.Diagnostics.Stopwatch]::StartNew()
     $seguidos = @{}; $seguidos[[int]$Processo.Id] = $true
     $ultimaLeitura = [DateTime]::MinValue
     while ($true) {
         Wait-UI 0.3
-        if ($Janela.Tag -eq 'pular' -or $Janela.Tag -eq 'parar' -or $Janela.IsDisposed) { return $(if ($Janela.IsDisposed) { 'parar' } else { $Janela.Tag }) }
+        if ($Janela.IsDisposed -or $Janela.Tag -eq 'parar') { return 'parar' }
+        if ($AoEsperar) { try { & $AoEsperar ([int]$relogio.Elapsed.TotalSeconds) } catch {} }
         if (((Get-Date) - $ultimaLeitura).TotalSeconds -lt 1.5) { continue }
         $ultimaLeitura = Get-Date
         $todos = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
         if ($todos.Count -eq 0) {
-            # Sem WMI: fica so com o processo que abrimos
             if ($Processo.HasExited) { return 'ok' } else { continue }
         }
         # Filhos (e filhos dos filhos) criados depois que o instalador abriu; o pai pode ja ter fechado
@@ -22809,10 +22840,42 @@ function Wait-InstaladorTerminar {
                 $seguidos[$id] = $true; $achou = $true
             }
         }
-        $vivos = @($todos | Where-Object { $seguidos.ContainsKey([int]$_.ProcessId) -and $_.CreationDate -ge $inicio })
         if (-not $Processo.HasExited) { continue }
+        $vivos = @($todos | Where-Object { $seguidos.ContainsKey([int]$_.ProcessId) -and $_.CreationDate -ge $inicio })
         if ($vivos.Count -eq 0) { return 'ok' }
     }
+}
+
+function Show-EscolhaServidorCompleto {
+    # Janela simples: obrigatorios marcados e travados, opcionais para marcar. Devolve os passos escolhidos ou $null.
+    param([array]$Passos)
+    $f = New-Object System.Windows.Forms.Form
+    $f.Text = "Servidor completo"; $f.StartPosition = 'CenterParent'
+    $f.BackColor = [System.Drawing.Color]::FromArgb(30, 30, 30); $f.ForeColor = 'White'
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $fonte = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
+    $fonteTit = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
+    $y = 15
+    $caixas = @()
+    foreach ($grupo in @(@{ Titulo = "SEMPRE INSTALA"; Obr = $true }, @{ Titulo = "OPCIONAIS"; Obr = $false })) {
+        $t = New-Object System.Windows.Forms.Label; $t.Text = $grupo.Titulo; $t.Location = "20,$y"; $t.AutoSize = $true; $t.Font = $fonteTit
+        $t.ForeColor = [System.Drawing.Color]::FromArgb(26, 188, 138); [void]$f.Controls.Add($t); $y += 26
+        foreach ($p in @($Passos | Where-Object { [bool]$_.Obrigatorio -eq $grupo.Obr })) {
+            $c = New-Object System.Windows.Forms.CheckBox; $c.Text = $p.Nome; $c.Tag = $p; $c.Location = "30,$y"; $c.Size = '330,28'; $c.Font = $fonte
+            $c.Checked = $grupo.Obr; $c.Enabled = -not $grupo.Obr
+            [void]$f.Controls.Add($c); $caixas += $c; $y += 30
+        }
+        $y += 10
+    }
+    $b = New-Object System.Windows.Forms.Button; $b.Text = "INSTALAR"; $b.Location = "20,$y"; $b.Size = '340,44'
+    $b.BackColor = [System.Drawing.Color]::FromArgb(14, 88, 62); $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.Font = $fonte
+    $b.Add_Click({ $this.FindForm().DialogResult = 'OK'; $this.FindForm().Close() })
+    [void]$f.Controls.Add($b)
+    $f.ClientSize = "380,$($y + 60)"
+    $f.AcceptButton = $b
+    $f.Add_Shown({ try { Set-JanelaAdaptavel $this | Out-Null } catch {} })
+    if ($f.ShowDialog() -ne 'OK') { return $null }
+    return @($caixas | Where-Object { $_.Checked } | ForEach-Object { $_.Tag })
 }
 
 function Install-ServidorCompleto {
@@ -22821,125 +22884,177 @@ function Install-ServidorCompleto {
         [System.Windows.Forms.MessageBox]::Show("Já existe um download ou tarefa em andamento. Aguarde a conclusão ou cancele o atual.", "Sistema Ocupado", "OK", "Warning") | Out-Null
         return
     }
-    $passos = @(Get-PassosServidorCompleto)
-    $nomes = ($passos | ForEach-Object { $_.Nome }) -join "  >  "
-    $resp = [System.Windows.Forms.MessageBox]::Show("Instalar o servidor completo, nesta ordem?`n`n$nomes`n`nO Preparador baixa tudo e abre um instalador de cada vez. Você só clica em INICIAR / AVANÇAR em cada um; quando um termina, o próximo abre sozinho.", "Servidor completo", [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)
-    if ($resp -ne [System.Windows.Forms.DialogResult]::Yes) { return }
+    $passos = Show-EscolhaServidorCompleto -Passos @(Get-PassosServidorCompleto)
+    if ($null -eq $passos -or $passos.Count -eq 0) { return }
 
     $textoBotao = $Button.Text
     Clear-ButtonDone -Button $Button
+    $corOk = [System.Drawing.Color]::FromArgb(26, 188, 138)
+    $corAviso = [System.Drawing.Color]::FromArgb(255, 210, 80)
+    $corErro = [System.Drawing.Color]::FromArgb(230, 90, 90)
 
-    # 1) Baixa tudo antes: depois o tecnico so instala, sem esperar download entre um e outro
-    $arquivos = @{}
-    $Script:DownloadSemExecutar = $true
-    try {
-        foreach ($p in $passos) {
-            $Button.Text = "Baixando $($p.Nome)..."
-            Start-Download $p.Url $p.Arquivo $Button
-            Clear-ButtonDone -Button $Button
-            $Button.Text = $textoBotao
-            if (-not $Script:UltimoDownloadOk) {
-                if (-not $Script:UltimoDownloadCancelado) {
-                    [System.Windows.Forms.MessageBox]::Show("Não deu para baixar o $($p.Nome). Nada foi instalado.`n`nConfira a internet e tente de novo.", "Servidor completo", "OK", "Error") | Out-Null
-                }
-                Set-ButtonDone -Button $Button -Label $(if ($Script:UltimoDownloadCancelado) { "CANCELADO" } else { "FALHOU" }) -Kind $(if ($Script:UltimoDownloadCancelado) { 'cancel' } else { 'erro' }) -Nome $textoBotao
-                return
-            }
-            $arquivos[$p.Nome] = Join-Path $Script:DownloadFolder $p.Arquivo
-        }
-    }
-    finally { $Script:DownloadSemExecutar = $false }
-
-    # 2) Janela pequena, sempre na frente, com a lista e o que fazer agora
+    # Janela pequena no canto, sempre na frente: lista, o que esta acontecendo e PARAR
     $f = New-Object System.Windows.Forms.Form
-    $f.Text = "Servidor completo"; $f.ClientSize = "430,$(150 + 30 * $passos.Count)"; $f.StartPosition = 'Manual'
+    $f.Text = "Servidor completo"; $f.ClientSize = "440,$(120 + 30 * $passos.Count)"; $f.StartPosition = 'Manual'
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $f.Location = New-Object System.Drawing.Point(($area.Right - 450), ($area.Top + 20))
+    $f.Location = New-Object System.Drawing.Point(($area.Right - 460), ($area.Top + 20))
     $f.BackColor = [System.Drawing.Color]::FromArgb(30, 30, 30); $f.ForeColor = 'White'
     $f.FormBorderStyle = 'FixedToolWindow'; $f.TopMost = $true; $f.ControlBox = $false
     $fonte = New-Object System.Drawing.Font("Segoe UI", 11, [System.Drawing.FontStyle]::Bold)
-    $linhas = @()
+    $linhas = @{}
     $y = 15
     foreach ($p in $passos) {
-        $l = New-Object System.Windows.Forms.Label; $l.Text = "○  $($p.Nome)"; $l.Location = "20,$y"; $l.Size = '390,26'; $l.Font = $fonte; $l.ForeColor = 'Gray'
-        [void]$f.Controls.Add($l); $linhas += $l; $y += 30
+        $l = New-Object System.Windows.Forms.Label; $l.Text = "○  $($p.Nome)"; $l.Location = "20,$y"; $l.Size = '400,26'; $l.Font = $fonte; $l.ForeColor = 'Gray'
+        [void]$f.Controls.Add($l); $linhas[$p.Id] = $l; $y += 30
     }
-    $lDica = New-Object System.Windows.Forms.Label; $lDica.Location = "20,$($y + 5)"; $lDica.Size = '390,44'; $lDica.ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 80)
+    $lDica = New-Object System.Windows.Forms.Label; $lDica.Location = "20,$($y + 5)"; $lDica.Size = '400,40'; $lDica.ForeColor = $corAviso
     $lDica.Font = New-Object System.Drawing.Font("Segoe UI", 9.5, [System.Drawing.FontStyle]::Bold)
     [void]$f.Controls.Add($lDica)
-    $bPular = New-Object System.Windows.Forms.Button; $bPular.Text = "JÁ TERMINOU, PRÓXIMO"; $bPular.Location = "20,$($y + 58)"; $bPular.Size = '220,40'
-    $bPular.BackColor = [System.Drawing.Color]::FromArgb(14, 88, 62); $bPular.FlatStyle = 'Flat'; $bPular.FlatAppearance.BorderSize = 0; $bPular.Font = $lDica.Font
-    $bPular.Add_Click({ $this.FindForm().Tag = 'pular' })
-    [void]$f.Controls.Add($bPular)
-    $bParar = New-Object System.Windows.Forms.Button; $bParar.Text = "PARAR"; $bParar.Location = "250,$($y + 58)"; $bParar.Size = '160,40'
+    $bParar = New-Object System.Windows.Forms.Button; $bParar.Text = "PARAR"; $bParar.Location = "280,$($y + 50)"; $bParar.Size = '140,36'
     $bParar.BackColor = [System.Drawing.Color]::FromArgb(120, 35, 35); $bParar.FlatStyle = 'Flat'; $bParar.FlatAppearance.BorderSize = 0; $bParar.Font = $lDica.Font
     $bParar.Add_Click({ $this.FindForm().Tag = 'parar' })
     [void]$f.Controls.Add($bParar)
-    $Script:ToolTip.SetToolTip($bPular, "Use se o instalador já terminou e o próximo não abriu sozinho.")
-    $Script:ToolTip.SetToolTip($bParar, "Não abre os próximos instaladores. O que já está aberto continua.")
+    $Script:ToolTip.SetToolTip($bParar, "Não instala os próximos. O instalador que já está rodando termina sozinho.")
 
-    $Global:XM_DOWNLOAD_IN_PROGRESS = $true
     $fim = 'ok'
-    $feitos = 0
+    $problemas = @()
     try {
         $f.Show()
-        for ($i = 0; $i -lt $passos.Count; $i++) {
-            $p = $passos[$i]
-            $linhas[$i].Text = "▶  $($p.Nome)"; $linhas[$i].ForeColor = [System.Drawing.Color]::FromArgb(26, 188, 138)
-            $lDica.Text = $p.Dica
-            $Button.Text = "Instalando $($p.Nome) ($($i + 1)/$($passos.Count))..."
-            if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Servidor completo: instalando $($p.Nome)... $($p.Dica)" }
-            if ($p.FechaSistema) { Close-NetControllSystem }
-            Log-Message "EXEC" "Servidor completo ($($i + 1)/$($passos.Count)): abrindo o instalador do $($p.Nome)"
-            $f.Tag = $null
-            $proc = $null
-            try { $proc = Start-Process -FilePath $arquivos[$p.Nome] -WorkingDirectory $Script:DownloadFolder -PassThru -ErrorAction Stop }
-            catch {
-                Log-Message "ERRO" "Servidor completo: não abriu o instalador do $($p.Nome) - $($_.Exception.Message)"
-                $linhas[$i].Text = "✖  $($p.Nome) (não abriu)"; $linhas[$i].ForeColor = [System.Drawing.Color]::FromArgb(230, 90, 90)
-                $r = [System.Windows.Forms.MessageBox]::Show("O instalador do $($p.Nome) não abriu.`n`nContinuar com o próximo?", "Servidor completo", "YesNo", "Warning")
-                if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $fim = 'parar'; break }
+
+        # 1) Baixa tudo antes (o que ja esta instalado nao baixa)
+        $arquivos = @{}
+        foreach ($p in $passos) {
+            if ($f.Tag -eq 'parar') { $fim = 'parar'; break }
+            if ($p.Teste -and (& $p.Teste)) {
+                $linhas[$p.Id].Text = "✔  $($p.Nome) (já estava instalado)"; $linhas[$p.Id].ForeColor = 'White'
+                Log-Message "INFO" "Servidor completo: $($p.Nome) já está instalado, pulando"
                 continue
             }
-            $res = Wait-InstaladorTerminar -Processo $proc -Janela $f
-            if ($res -eq 'parar') {
-                $linhas[$i].Text = "■  $($p.Nome) (parado)"; $linhas[$i].ForeColor = 'Gray'
-                Log-Message "CANCEL" "Servidor completo: parado pelo técnico no $($p.Nome)"
-                $fim = 'parar'; break
-            }
-            Log-Message "SUCESSO" "Servidor completo: instalador do $($p.Nome) terminou$(if ($res -eq 'pular') { ' (marcado pelo técnico)' })"
-            $linhas[$i].Text = "✔  $($p.Nome)"; $linhas[$i].ForeColor = 'White'
-            $feitos++
-
-            # O SQL e a base de tudo: sem o servico dele, o Concentrador nao conecta
-            if ($p.ConfereSql -and $i -lt $passos.Count - 1) {
-                $sqlServ = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*' })
-                if ($sqlServ.Count -eq 0) {
-                    Log-Message "ERRO" "Servidor completo: não achei o serviço do SQL Server depois da instalação"
-                    $linhas[$i].Text = "?  $($p.Nome) (serviço não encontrado)"; $linhas[$i].ForeColor = [System.Drawing.Color]::FromArgb(255, 210, 80)
+            if ($p.OpenVspe) { continue }
+            $linhas[$p.Id].Text = "↓  $($p.Nome) (baixando)"; $linhas[$p.Id].ForeColor = $corAviso
+            $lDica.Text = "Baixando os instaladores..."
+            $Button.Text = "Baixando $($p.Nome)..."
+            $Script:DownloadSemExecutar = $true
+            try { Start-Download $p.Url $p.Arquivo $Button }
+            finally { $Script:DownloadSemExecutar = $false; Clear-ButtonDone -Button $Button }
+            if (-not $Script:UltimoDownloadOk) {
+                $linhas[$p.Id].Text = "✖  $($p.Nome) (não baixou)"; $linhas[$p.Id].ForeColor = $corErro
+                if ($Script:UltimoDownloadCancelado) { $fim = 'parar'; break }
+                if ($p.Obrigatorio) {
                     $f.TopMost = $false
-                    $r = [System.Windows.Forms.MessageBox]::Show("Não achei o SQL Server instalado neste PC.`n`nSe o SQL ainda está instalando, espere terminar e clique em Sim.`n`nSim: continuar com o $($passos[$i + 1].Nome)`nNão: parar aqui", "Servidor completo", "YesNo", "Warning")
+                    [System.Windows.Forms.MessageBox]::Show("Não deu para baixar o $($p.Nome). Nada foi instalado.`n`nConfira a internet e tente de novo.", "Servidor completo", "OK", "Error") | Out-Null
+                    $fim = 'erro'; break
+                }
+                $problemas += "$($p.Nome): não baixou"
+                continue
+            }
+            $arquivos[$p.Id] = Join-Path $Script:DownloadFolder $p.Arquivo
+            $linhas[$p.Id].Text = "○  $($p.Nome)"; $linhas[$p.Id].ForeColor = 'Gray'
+        }
+
+        # 2) Instala na ordem
+        $Global:XM_DOWNLOAD_IN_PROGRESS = $true
+        if ($fim -eq 'ok') {
+            foreach ($p in $passos) {
+                if ($f.Tag -eq 'parar') { $fim = 'parar'; break }
+                $l = $linhas[$p.Id]
+                if ($p.OpenVspe) {
+                    if ($l.Text -like "✔*") { continue }
+                    $l.Text = "▶  $($p.Nome)"; $l.ForeColor = $corOk; $lDica.Text = "Baixando e abrindo o OpenVSPE..."
+                    $Global:XM_DOWNLOAD_IN_PROGRESS = $false
+                    $Script:DeployMode = $true
+                    try { Install-OpenVspe $Button }
+                    finally { $Script:DeployMode = $false; $Global:XM_DOWNLOAD_IN_PROGRESS = $true; Clear-ButtonDone -Button $Button; $Button.Text = $textoBotao }
+                    $exeVspe = @(Get-ChildItem -Path $Script:DownloadFolder -Filter "OpenVSPE_V*.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+                    if ($exeVspe.Count -gt 0) {
+                        try { Start-Process -FilePath $exeVspe[0].FullName -WorkingDirectory $exeVspe[0].DirectoryName -Verb RunAs; $l.Text = "✔  $($p.Nome) (aberto)"; $l.ForeColor = 'White' }
+                        catch { $l.Text = "?  $($p.Nome) (abra a pasta)"; $l.ForeColor = $corAviso; $problemas += "OpenVSPE: não abriu, rode o OpenVSPE_V*.exe da pasta Arquivos Xmenu" }
+                    }
+                    else { $l.Text = "?  $($p.Nome) (não achei o exe)"; $l.ForeColor = $corAviso; $problemas += "OpenVSPE: não achei o OpenVSPE_V*.exe em Arquivos Xmenu" }
+                    continue
+                }
+                if (-not $arquivos.ContainsKey($p.Id)) { continue }
+                if ($p.FechaSistema) { Close-NetControllSystem }
+
+                $comJanela = ("$($p.Args)" -eq "")
+                $tentativa = 1
+                while ($true) {
+                    $modo = if ($comJanela) { "" } else { " (automático)" }
+                    $l.Text = "▶  $($p.Nome)$modo"; $l.ForeColor = $corOk
+                    $lDica.Text = if ($comJanela) { "Siga a janela do instalador do $($p.Nome) até o fim." } else { "Instalando sem janelas. Não precisa clicar em nada." }
+                    $Button.Text = "Instalando $($p.Nome)..."
+                    if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Servidor completo: instalando $($p.Nome)..." }
+                    Log-Message "EXEC" "Servidor completo: instalando $($p.Nome)$modo"
+                    $f.Tag = $null
+                    $proc = $null
+                    try {
+                        if ($comJanela) { $proc = Start-Process -FilePath $arquivos[$p.Id] -WorkingDirectory $Script:DownloadFolder -PassThru -ErrorAction Stop }
+                        else { $proc = Start-Process -FilePath $arquivos[$p.Id] -ArgumentList $p.Args -WorkingDirectory $Script:DownloadFolder -PassThru -ErrorAction Stop }
+                    }
+                    catch {
+                        Log-Message "ERRO" "Servidor completo: não abriu o instalador do $($p.Nome) - $($_.Exception.Message)"
+                        $l.Text = "✖  $($p.Nome) (não abriu)"; $l.ForeColor = $corErro
+                        $problemas += "$($p.Nome): o instalador não abriu"
+                        break
+                    }
+                    $nomeLinha = $l.Text
+                    $res = Wait-InstaladorTerminar -Processo $proc -Janela $f -AoEsperar { param($s) $l.Text = "$nomeLinha  $([int][Math]::Floor($s / 60)):$('{0:D2}' -f ($s % 60))" }
+                    if ($res -eq 'parar') { $l.Text = "■  $($p.Nome) (parado)"; $l.ForeColor = 'Gray'; $fim = 'parar'; break }
+
+                    $ok = $true
+                    if ($p.Teste) { Wait-UI 2; $ok = [bool](& $p.Teste) }
+                    if ($ok) {
+                        $l.Text = "✔  $($p.Nome)"; $l.ForeColor = 'White'
+                        Log-Message "SUCESSO" "Servidor completo: $($p.Nome) instalado"
+                        break
+                    }
+                    Log-Message "ERRO" "Servidor completo: não confirmei a instalação do $($p.Nome) (tentativa $tentativa)"
+                    $l.Text = "?  $($p.Nome) (não confirmado)"; $l.ForeColor = $corAviso
+                    $f.TopMost = $false
+                    if (-not $comJanela -and $tentativa -eq 1) {
+                        # O modo automatico nao funcionou neste instalador: abre com janelas
+                        $r = [System.Windows.Forms.MessageBox]::Show("Não consegui confirmar que o $($p.Nome) instalou sozinho.`n`nAbrir o instalador normal, com janelas?`n`nSim: abrir o instalador`nNão: seguir para o próximo", "Servidor completo", "YesNo", "Warning")
+                        $f.TopMost = $true
+                        if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { $comJanela = $true; $tentativa++; continue }
+                    }
+                    else { $f.TopMost = $true }
+                    $problemas += "$($p.Nome): não confirmei a instalação"
+                    break
+                }
+                if ($fim -ne 'ok') { break }
+
+                # Sem o SQL o resto nao funciona: confirma antes de seguir
+                if ($p.Id -eq 'SQL' -and -not (Test-SqlServerInstalado)) {
+                    $f.TopMost = $false
+                    $r = [System.Windows.Forms.MessageBox]::Show("O SQL Server não aparece instalado neste PC.`n`nSim: continuar mesmo assim`nNão: parar aqui", "Servidor completo", "YesNo", "Warning")
                     $f.TopMost = $true
                     if ($r -ne [System.Windows.Forms.DialogResult]::Yes) { $fim = 'parar'; break }
                 }
-                else { Log-Message "SUCESSO" "Servidor completo: SQL Server encontrado ($(($sqlServ | ForEach-Object { "$($_.Name) $($_.Status)" }) -join ', '))" }
             }
         }
     }
     finally {
         $Global:XM_DOWNLOAD_IN_PROGRESS = $false
+        $Script:DownloadSemExecutar = $false
         try { $f.Close(); $f.Dispose() } catch {}
         $Button.Text = $textoBotao
         if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Pronto." }
     }
 
-    if ($fim -eq 'ok') {
+    $nomes = ($passos | ForEach-Object { $_.Nome }) -join ", "
+    if ($fim -eq 'ok' -and $problemas.Count -eq 0) {
         Set-ButtonDone -Button $Button -Label "CONCLUÍDO" -Nome $textoBotao
-        Log-Message "SUCESSO" "Servidor completo: os $($passos.Count) instaladores terminaram"
-        [System.Windows.Forms.MessageBox]::Show("Pronto: os $($passos.Count) instaladores terminaram.`n`n$nomes", "Servidor completo", "OK", "Information") | Out-Null
+        Log-Message "SUCESSO" "Servidor completo: tudo instalado ($nomes)"
+        [System.Windows.Forms.MessageBox]::Show("Servidor pronto.`n`nInstalado: $nomes", "Servidor completo", "OK", "Information") | Out-Null
+    }
+    elseif ($fim -eq 'ok') {
+        Set-ButtonDone -Button $Button -Label "CONCLUÍDO COM AVISOS" -Kind 'cancel' -Nome $textoBotao
+        foreach ($pr in $problemas) { Log-Message "ERRO" "Servidor completo: $pr" }
+        [System.Windows.Forms.MessageBox]::Show("Terminou, mas confira:`n`n- $($problemas -join "`n- ")", "Servidor completo", "OK", "Warning") | Out-Null
     }
     else {
-        Set-ButtonDone -Button $Button -Label "PARADO ($feitos/$($passos.Count))" -Kind 'cancel' -Nome $textoBotao
+        Set-ButtonDone -Button $Button -Label $(if ($fim -eq 'erro') { "FALHOU" } else { "PARADO" }) -Kind $(if ($fim -eq 'erro') { 'erro' } else { 'cancel' }) -Nome $textoBotao
+        Log-Message "CANCEL" "Servidor completo: $(if ($fim -eq 'erro') { 'parou por erro' } else { 'parado pelo técnico' })"
     }
 }
 
@@ -26516,9 +26631,9 @@ $bServ.BackColor = [System.Drawing.Color]::FromArgb(62, 56, 130); $bServ.ForeCol
 $bServ.FlatStyle = 'Flat'; $bServ.FlatAppearance.BorderSize = 0; $bServ.TextAlign = 'MiddleLeft'; $bServ.Padding = '10,0,0,0'; $bServ.Margin = '5'
 $bServ.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(82, 76, 150)
 $bServ.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(47, 41, 115)
-$bServ.Text = "Servidor completo (SQL > Concentrador > NetPDV > NFC-e)"; $bServ.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
+$bServ.Text = "Servidor completo (instalação automática)"; $bServ.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $bServ.Cursor = 'Hand'
-$Script:ToolTip.SetToolTip($bServ, "Para servidor novo: baixa o SQL Server 2019, o Concentrador, o NetPDV e a TecnoSpeed NFC-e e abre um instalador de cada vez, nesta ordem. Você clica em INICIAR / AVANÇAR em cada um; quando um termina, o próximo abre sozinho. Depois do SQL confere se o serviço dele existe. Janela pequena no canto mostra em qual está, com JÁ TERMINOU, PRÓXIMO e PARAR.")
+$Script:ToolTip.SetToolTip($bServ, "Para servidor novo: instala em sequência, sem precisar clicar, o SQL Server 2019, o Concentrador, o NetPDV e a TecnoSpeed NFC-e. Opcionais para marcar: Link XMenu, XBot, XTag e OpenVSPE (XBot e XTag abrem a janela deles para clicar em Instalar). O que já está instalado é pulado. Depois de cada um confere se instalou; se não der para confirmar, oferece abrir o instalador normal. Janela pequena no canto mostra o andamento, com o botão PARAR.")
 $bServ.Add_Click({ Install-ServidorCompleto $this })
 [void]$tbl.Controls.Add($bServ)
 
@@ -26863,7 +26978,7 @@ Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
 Log-Message "LOG" "COMO USAR"
 Log-Message "LOG" "  PREPARAR AMBIENTE WINDOWS .. ajusta energia, UAC e desempenho do PC num clique"
-Log-Message "LOG" "  SERVIDOR NOVO .............. instala SQL, Concentrador, NetPDV e NFC-e em sequência"
+Log-Message "LOG" "  SERVIDOR NOVO .............. instala SQL, Concentrador, NetPDV e NFC-e sozinho, em sequência"
 Log-Message "LOG" "  BANCO DE DADOS ............. instaladores do SQL Server"
 Log-Message "LOG" "  PROGRAMAS NETCONTROLL ...... NetPDV, Concentrador, Link XMenu, XBot, XTag, Tablet, Totem e KDS"
 Log-Message "LOG" "  EXTERNOS ................... acesso remoto, Chrome, TEF HUB, balança, PIN Pad e ferramentas de rede"
@@ -26872,7 +26987,7 @@ Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
 Log-Message "LOG" "NOVO NA v6.16"
-Log-Message "SUCESSO" "  Novo botão Servidor completo: baixa e abre o SQL, o Concentrador, o NetPDV e a NFC-e um de cada vez, na ordem; quando um instalador termina, o próximo abre sozinho"
+Log-Message "SUCESSO" "  Novo botão Servidor completo: instala sozinho, em sequência e sem precisar clicar, o SQL 2019, o Concentrador, o NetPDV e a NFC-e; opcionais Link XMenu, XBot, XTag e OpenVSPE"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
