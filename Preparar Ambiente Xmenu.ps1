@@ -22828,9 +22828,10 @@ function Get-PassosServidorCompleto {
         @{ Id = "LINK"; Nome = "Link XMenu"; Url = "https://netcontroll.com.br/util/instaladores/LinkXMenu/10/11/LinkXMenu.exe"; Arquivo = "LinkXMenu.exe"; Args = "/s"
             Teste = { Test-ProgramaInstalado '(?i)^Link ?XMenu' } },
         # XBot e XTag: instalador ClickOnce (sem modo silencioso): abre a janela e o tecnico clica em Instalar
-        @{ Id = "XBOT"; Nome = "XBot"; Url = "https://aws.netcontroll.com.br/XBotClient/setup.exe"; Arquivo = "XBotSetup.exe"; Args = ""
+        # O setup.exe fecha logo e o aviso "Deseja instalar o aplicativo?" fica com o Windows: espera ate aparecer instalado (EsperaInstalar)
+        @{ Id = "XBOT"; Nome = "XBot"; Url = "https://aws.netcontroll.com.br/XBotClient/setup.exe"; Arquivo = "XBotSetup.exe"; Args = ""; EsperaInstalar = $true
             Teste = { Test-ProgramaInstalado '(?i)XBot' } },
-        @{ Id = "XTAG"; Nome = "XTag Client 2.0"; Url = "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe"; Arquivo = "XTagSetup.exe"; Args = ""
+        @{ Id = "XTAG"; Nome = "XTag Client 2.0"; Url = "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe"; Arquivo = "XTagSetup.exe"; Args = ""; EsperaInstalar = $true
             Teste = { Test-ProgramaInstalado '(?i)XTag' } },
         # OpenVSPE: ZIP com o programa pronto; extrai e abre (nao espera fechar, ele fica aberto)
         @{ Id = "VSPE"; Nome = "OpenVSPE"; OpenVspe = $true }
@@ -22839,8 +22840,9 @@ function Get-PassosServidorCompleto {
 
 function Wait-InstaladorTerminar {
     # Espera o instalador fechar e, depois, os programas de instalacao que ele abriu: os que rodam da pasta TEMP
-    # (o InstallAware extrai la) e o setup do SQL Server. Sem travar a tela. Devolve 'ok' ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados.
-    param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null)
+    # (o InstallAware extrai la) e o setup do SQL Server. Sem travar a tela. Com -Teste (ClickOnce), espera ate o Teste
+    # dizer que instalou. Devolve 'ok', 'pular' (botao PULAR) ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados.
+    param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null, [scriptblock]$Teste = $null)
     $setupSql = '(?i)^(setup|setup100|ScenarioEngine|SqlSetupBootstrapper|LandingPage|msiexec)$'
     $inicio = (Get-Date).AddSeconds(-5)
     $temp = [System.IO.Path]::GetTempPath().TrimEnd('\')
@@ -22850,9 +22852,14 @@ function Wait-InstaladorTerminar {
     while ($true) {
         Wait-UI 0.3
         if ($Janela.IsDisposed -or $Janela.Tag -eq 'parar') { return 'parar' }
+        if ($Janela.Tag -eq 'pular') { return 'pular' }
         if ($AoEsperar) { try { & $AoEsperar ([int]$relogio.Elapsed.TotalSeconds) } catch {} }
         if (((Get-Date) - $ultimaLeitura).TotalSeconds -lt 2) { continue }
         $ultimaLeitura = Get-Date
+        if ($Teste) {
+            if (& $Teste) { return 'ok' }
+            continue
+        }
         if (-not $Processo.HasExited) { $livreDesde = $null; continue }
         $ocupado = $false
         foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
@@ -22947,6 +22954,11 @@ function Install-ServidorCompleto {
     $bParar.Add_Click({ $this.FindForm().Tag = 'parar' })
     [void]$f.Controls.Add($bParar)
     $Script:ToolTip.SetToolTip($bParar, "Não instala os próximos. O instalador que já está rodando termina sozinho.")
+    $bPular = New-Object System.Windows.Forms.Button; $bPular.Text = "PULAR ESTE"; $bPular.Location = "130,$($y + 50)"; $bPular.Size = '140,36'
+    $bPular.BackColor = [System.Drawing.Color]::FromArgb(70, 70, 70); $bPular.FlatStyle = 'Flat'; $bPular.FlatAppearance.BorderSize = 0; $bPular.Font = $lDica.Font
+    $bPular.Add_Click({ $this.FindForm().Tag = 'pular' })
+    [void]$f.Controls.Add($bPular)
+    $Script:ToolTip.SetToolTip($bPular, "Para de esperar este e vai para o próximo (ex.: clicou em Não Instalar).")
 
     $fim = 'ok'
     $problemas = @()
@@ -23013,7 +23025,7 @@ function Install-ServidorCompleto {
                 while ($true) {
                     $modo = if ($comJanela) { "" } else { " (automático)" }
                     $l.Text = "▶  $($p.Nome)$modo"; $l.ForeColor = $corOk
-                    $lDica.Text = if ($comJanela) { "Siga a janela do instalador do $($p.Nome) até o fim." } else { "Instalando sem janelas. Não precisa clicar em nada." }
+                    $lDica.Text = if ($p.EsperaInstalar) { "Clique em Instalar no aviso do $($p.Nome) e espere terminar." } elseif ($comJanela) { "Siga a janela do instalador do $($p.Nome) até o fim." } else { "Instalando sem janelas. Não precisa clicar em nada." }
                     $Button.Text = "Instalando $($p.Nome)..."
                     if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Servidor completo: instalando $($p.Nome)..." }
                     Log-Message "EXEC" "Servidor completo: instalando $($p.Nome)$modo"
@@ -23030,8 +23042,14 @@ function Install-ServidorCompleto {
                         break
                     }
                     $nomeLinha = $l.Text
-                    $res = Wait-InstaladorTerminar -Processo $proc -Janela $f -AoEsperar { param($s) $l.Text = "$nomeLinha  $([int][Math]::Floor($s / 60)):$('{0:D2}' -f ($s % 60))" }
+                    $res = Wait-InstaladorTerminar -Processo $proc -Janela $f -AoEsperar { param($s) $l.Text = "$nomeLinha  $([int][Math]::Floor($s / 60)):$('{0:D2}' -f ($s % 60))" } -Teste $(if ($p.EsperaInstalar) { $p.Teste } else { $null })
                     if ($res -eq 'parar') { $l.Text = "■  $($p.Nome) (parado)"; $l.ForeColor = 'Gray'; $fim = 'parar'; break }
+                    if ($res -eq 'pular') {
+                        $l.Text = "»  $($p.Nome) (pulado)"; $l.ForeColor = 'Gray'
+                        Log-Message "INFO" "Servidor completo: $($p.Nome) pulado pelo técnico"
+                        $problemas += "$($p.Nome): pulado"
+                        break
+                    }
 
                     $ok = $true
                     if ($p.Teste) { Wait-UI 2; $ok = [bool](& $p.Teste) }
