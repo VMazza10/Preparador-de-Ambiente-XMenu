@@ -22847,7 +22847,7 @@ function Wait-InstaladorTerminar {
 }
 
 function Show-EscolhaServidorCompleto {
-    # Janela simples: obrigatorios marcados e travados, opcionais para marcar. Devolve os passos escolhidos ou $null.
+    # Janela simples: tudo para marcar (nada travado); MARCAR ESSENCIAIS marca os 4 do servidor. Devolve os passos escolhidos ou $null.
     param([array]$Passos)
     $f = New-Object System.Windows.Forms.Form
     $f.Text = "Servidor completo"; $f.StartPosition = 'CenterParent'
@@ -22857,16 +22857,21 @@ function Show-EscolhaServidorCompleto {
     $fonteTit = New-Object System.Drawing.Font("Segoe UI", 9, [System.Drawing.FontStyle]::Bold)
     $y = 15
     $caixas = @()
-    foreach ($grupo in @(@{ Titulo = "SEMPRE INSTALA"; Obr = $true }, @{ Titulo = "OPCIONAIS"; Obr = $false })) {
+    foreach ($grupo in @(@{ Titulo = "ESSENCIAIS"; Obr = $true }, @{ Titulo = "OPCIONAIS"; Obr = $false })) {
         $t = New-Object System.Windows.Forms.Label; $t.Text = $grupo.Titulo; $t.Location = "20,$y"; $t.AutoSize = $true; $t.Font = $fonteTit
         $t.ForeColor = [System.Drawing.Color]::FromArgb(26, 188, 138); [void]$f.Controls.Add($t); $y += 26
         foreach ($p in @($Passos | Where-Object { [bool]$_.Obrigatorio -eq $grupo.Obr })) {
             $c = New-Object System.Windows.Forms.CheckBox; $c.Text = $p.Nome; $c.Tag = $p; $c.Location = "30,$y"; $c.Size = '330,28'; $c.Font = $fonte
-            $c.Checked = $grupo.Obr; $c.Enabled = -not $grupo.Obr
             [void]$f.Controls.Add($c); $caixas += $c; $y += 30
         }
         $y += 10
     }
+    $bEss = New-Object System.Windows.Forms.Button; $bEss.Text = "MARCAR ESSENCIAIS"; $bEss.Location = "20,$y"; $bEss.Size = '340,40'
+    $bEss.BackColor = [System.Drawing.Color]::FromArgb(22, 52, 41); $bEss.FlatStyle = 'Flat'; $bEss.FlatAppearance.BorderSize = 0; $bEss.Font = $fonteTit
+    $bEss.Tag = $caixas
+    $bEss.Add_Click({ foreach ($c in $this.Tag) { if ($c.Tag.Obrigatorio) { $c.Checked = $true } } })
+    [void]$f.Controls.Add($bEss)
+    $y += 48
     $b = New-Object System.Windows.Forms.Button; $b.Text = "INSTALAR"; $b.Location = "20,$y"; $b.Size = '340,44'
     $b.BackColor = [System.Drawing.Color]::FromArgb(14, 88, 62); $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0; $b.Font = $fonte
     $b.Add_Click({ $this.FindForm().DialogResult = 'OK'; $this.FindForm().Close() })
@@ -26633,7 +26638,7 @@ $bServ.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(82, 
 $bServ.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(47, 41, 115)
 $bServ.Text = "Servidor completo (instalação automática)"; $bServ.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $bServ.Cursor = 'Hand'
-$Script:ToolTip.SetToolTip($bServ, "Para servidor novo: instala em sequência, sem precisar clicar, o SQL Server 2019, o Concentrador, o NetPDV e a TecnoSpeed NFC-e. Opcionais para marcar: Link XMenu, XBot, XTag e OpenVSPE (XBot e XTag abrem a janela deles para clicar em Instalar). O que já está instalado é pulado. Depois de cada um confere se instalou; se não der para confirmar, oferece abrir o instalador normal. Janela pequena no canto mostra o andamento, com o botão PARAR.")
+$Script:ToolTip.SetToolTip($bServ, "Para servidor novo: instala em sequência, sem precisar clicar, o SQL Server 2019, o Concentrador, o NetPDV e a TecnoSpeed NFC-e. O botão MARCAR ESSENCIAIS marca esses 4; Link XMenu, XBot, XTag e OpenVSPE são marcados à mão (XBot e XTag abrem a janela deles para clicar em Instalar). O que já está instalado é pulado. Depois de cada um confere se instalou; se não der para confirmar, oferece abrir o instalador normal. Janela pequena no canto mostra o andamento, com o botão PARAR.")
 $bServ.Add_Click({ Install-ServidorCompleto $this })
 [void]$tbl.Controls.Add($bServ)
 
@@ -26987,7 +26992,7 @@ Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
 Log-Message "LOG" "NOVO NA v6.16"
-Log-Message "SUCESSO" "  Novo botão Servidor completo: instala sozinho, em sequência e sem precisar clicar, o SQL 2019, o Concentrador, o NetPDV e a NFC-e; opcionais Link XMenu, XBot, XTag e OpenVSPE"
+Log-Message "SUCESSO" "  Novo botão Servidor completo: instala sozinho, em sequência e sem precisar clicar, o SQL 2019, o Concentrador, o NetPDV e a NFC-e; botão MARCAR ESSENCIAIS e opcionais Link XMenu, XBot, XTag e OpenVSPE"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
