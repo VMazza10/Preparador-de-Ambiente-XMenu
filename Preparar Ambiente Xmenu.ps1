@@ -22828,7 +22828,9 @@ function Get-PassosServidorCompleto {
         @{ Id = "LINK"; Nome = "Link XMenu"; Url = "https://netcontroll.com.br/util/instaladores/LinkXMenu/10/11/LinkXMenu.exe"; Arquivo = "LinkXMenu.exe"; Args = "/s"
             Teste = { Test-ProgramaInstalado '(?i)^Link ?XMenu' } },
         # XBot e XTag: instalador ClickOnce (sem modo silencioso): abre a janela e o tecnico clica em Instalar
-        # O setup.exe fecha logo e o aviso "Deseja instalar o aplicativo?" fica com o Windows: espera ate aparecer instalado (EsperaInstalar)
+        # ClickOnce: o setup.exe fecha logo e o aviso "Deseja instalar o aplicativo?" fica com o Windows (dfsvc). Com a
+        # Netcontroll nos Editores Confiaveis o aviso nem aparece; se aparecer, o Preparador clica em Instalar.
+        # Espera ate aparecer instalado (EsperaInstalar)
         @{ Id = "XBOT"; Nome = "XBot"; Url = "https://aws.netcontroll.com.br/XBotClient/setup.exe"; Arquivo = "XBotSetup.exe"; Args = ""; EsperaInstalar = $true
             Teste = { Test-ProgramaInstalado '(?i)XBot' } },
         @{ Id = "XTAG"; Nome = "XTag Client 2.0"; Url = "https://aws.netcontroll.com.br/XTagClient2.0/setup.exe"; Arquivo = "XTagSetup.exe"; Args = ""; EsperaInstalar = $true
@@ -22838,42 +22840,229 @@ function Get-PassosServidorCompleto {
     )
 }
 
+# Clique automatico nos botoes dos instaladores (reserva para quando o /s nao basta): so nas janelas dos programas
+# de instalacao que o Preparador abriu. Texto exato da lista Avancar; nunca Cancelar/Voltar/Nao Instalar.
+# Desmarca "Reiniciar agora" antes do Concluir e marca "Eu aceito" no contrato. Testes da escolha: InstaladorUi.Escolhe.
+function Enable-InstaladorUi {
+    if ("InstaladorUi" -as [type]) { return $true }
+    if ($Script:InstaladorUiFalhou) { return $false }
+    try {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class InstaladorUi
+{
+    private delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr pai, EnumProc p, IntPtr l);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder s, int max);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int max);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+
+    private const uint BM_GETCHECK = 0x00F0;
+    private const uint BM_CLICK = 0x00F5;
+
+    // Ordem de preferencia: o primeiro que existir na janela e clicado. So texto exato (sem & < >), para
+    // "Nao Instalar" nunca virar "Instalar". Cancelar, Voltar, Remover e Reparar nunca estao na lista.
+    public static readonly string[] Avancar = new string[] {
+        "instalar", "install", "iniciar", "start",
+        "avançar", "avancar", "próximo", "proximo", "seguinte", "next",
+        "aceitar", "aceito", "accept", "i agree", "concordo",
+        "sim", "yes",
+        "concluir", "finalizar", "terminar", "finish", "done",
+        "ok", "fechar", "close"
+    };
+
+    public static string Limpa(string t)
+    {
+        string s = (t ?? "").Replace("&", "").Replace(">", "").Replace("<", "").Replace("\u00A0", " ");
+        return s.Trim().ToLowerInvariant();
+    }
+
+    // Indice do botao a clicar numa lista de textos (ordem da lista Avancar); -1 se nenhum. Sem Windows: da para testar.
+    public static int Escolhe(string[] textos)
+    {
+        for (int a = 0; a < Avancar.Length; a++)
+        {
+            for (int i = 0; i < textos.Length; i++)
+            {
+                if (Limpa(textos[i]) == Avancar[a]) { return i; }
+            }
+        }
+        return -1;
+    }
+
+    // Caixa de marcar que nao pode ficar marcada ao clicar em Concluir (reinicia o PC no meio da sequencia)
+    public static bool EhReiniciar(string texto)
+    {
+        string s = Limpa(texto);
+        return s.Contains("reiniciar") || s.Contains("restart") || s.Contains("reboot");
+    }
+
+    // Opcao "Eu aceito" do contrato (radio ou caixa); nunca a "Nao aceito"
+    public static bool EhAceito(string texto)
+    {
+        string s = Limpa(texto);
+        if (s.Contains("não") || s.Contains("nao") || s.Contains("not") || s.Contains("do not")) { return false; }
+        return s.Contains("aceito") || s.Contains("i accept") || s.Contains("concordo");
+    }
+
+    private static string Texto(IntPtr h) { StringBuilder sb = new StringBuilder(512); GetWindowText(h, sb, 512); return sb.ToString(); }
+    private static string Classe(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetClassName(h, sb, 256); return sb.ToString(); }
+
+    private static List<IntPtr> Topo(uint pid)
+    {
+        List<IntPtr> lista = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr h, IntPtr x)
+        {
+            uint p;
+            GetWindowThreadProcessId(h, out p);
+            if (p == pid && IsWindowVisible(h)) { lista.Add(h); }
+            return true;
+        }, IntPtr.Zero);
+        return lista;
+    }
+
+    private static List<IntPtr> Botoes(IntPtr pai)
+    {
+        List<IntPtr> lista = new List<IntPtr>();
+        EnumChildWindows(pai, delegate(IntPtr h, IntPtr x)
+        {
+            if (Classe(h).ToUpperInvariant().Contains("BUTTON") && IsWindowVisible(h)) { lista.Add(h); }
+            return true;
+        }, IntPtr.Zero);
+        return lista;
+    }
+
+    // Uma passada nas janelas do processo: desmarca "Reiniciar agora", marca "Eu aceito" e clica no botao de
+    // avancar. Devolve o texto do que fez ("" se nada), para o log. Clique assincrono: nao prende o Preparador.
+    public static string Avanca(int pid)
+    {
+        foreach (IntPtr topo in Topo((uint)pid))
+        {
+            List<IntPtr> botoes = Botoes(topo);
+            if (botoes.Count == 0) { continue; }
+            string feito = "";
+            foreach (IntPtr b in botoes)
+            {
+                string t = Texto(b);
+                bool marcado = SendMessage(b, BM_GETCHECK, IntPtr.Zero, IntPtr.Zero).ToInt64() == 1;
+                if (marcado && EhReiniciar(t) && IsWindowEnabled(b)) { PostMessage(b, BM_CLICK, IntPtr.Zero, IntPtr.Zero); feito += "desmarcou \"" + Limpa(t) + "\"; "; }
+                else if (!marcado && EhAceito(t) && IsWindowEnabled(b)) { PostMessage(b, BM_CLICK, IntPtr.Zero, IntPtr.Zero); feito += "marcou \"" + Limpa(t) + "\"; "; }
+            }
+            if (feito != "") { return feito; }
+            List<IntPtr> ativos = new List<IntPtr>();
+            foreach (IntPtr b in botoes) { if (IsWindowEnabled(b)) { ativos.Add(b); } }
+            string[] textos = new string[ativos.Count];
+            for (int i = 0; i < ativos.Count; i++) { textos[i] = Texto(ativos[i]); }
+            int k = Escolhe(textos);
+            if (k >= 0)
+            {
+                PostMessage(ativos[k], BM_CLICK, IntPtr.Zero, IntPtr.Zero);
+                return "clicou em \"" + Limpa(textos[k]) + "\" (" + Texto(topo) + ")";
+            }
+        }
+        return "";
+    }
+}
+
+'@
+        return $true
+    }
+    catch {
+        $Script:InstaladorUiFalhou = $true
+        Log-Message "ERRO" "Servidor completo: não consegui preparar o clique automático ($($_.Exception.Message))"
+        return $false
+    }
+}
+
+# XBot e XTag (ClickOnce) sao assinados pela Netcontroll Sistemas Ltda (certificado EV da Sectigo, valido ate 20/01/2029).
+# Com esse certificado em "Editores Confiaveis" do Windows, o ClickOnce instala sem o aviso "Deseja instalar o aplicativo?"
+# (Trusted Application Deployment, da Microsoft). So este certificado, conferido pela impressao digital.
+$Script:CertNetcontrollSha1 = "7C0BF211BA29F3C65671C8AB446E8A906FCBE3C1"
+$Script:CertNetcontrollBase64 = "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"
+function Add-EditorConfiavelNetcontroll {
+    # Devolve $true se o certificado ficou (ou ja estava) nos Editores Confiaveis do computador
+    try {
+        $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (, [Convert]::FromBase64String($Script:CertNetcontrollBase64))
+        if ($cert.Thumbprint -ne $Script:CertNetcontrollSha1) { Log-Message "ERRO" "Servidor completo: certificado da Netcontroll não confere"; return $false }
+        $loja = New-Object System.Security.Cryptography.X509Certificates.X509Store("TrustedPublisher", "LocalMachine")
+        $loja.Open("ReadWrite")
+        try {
+            if (@($loja.Certificates | Where-Object { $_.Thumbprint -eq $cert.Thumbprint }).Count -gt 0) { return $true }
+            $loja.Add($cert)
+            Log-Message "SUCESSO" "Servidor completo: Netcontroll Sistemas Ltda adicionada aos Editores Confiáveis (XBot e XTag instalam sem o aviso)"
+            return $true
+        }
+        finally { $loja.Close() }
+    }
+    catch {
+        Log-Message "ERRO" "Servidor completo: não consegui adicionar a Netcontroll aos Editores Confiáveis ($($_.Exception.Message)); o Preparador clica em Instalar no aviso"
+        return $false
+    }
+}
+
 function Wait-InstaladorTerminar {
     # Espera o instalador fechar e, depois, os programas de instalacao que ele abriu: os que rodam da pasta TEMP
-    # (o InstallAware extrai la) e o setup do SQL Server. Sem travar a tela. Com -Teste (ClickOnce), espera ate o Teste
-    # dizer que instalou. Devolve 'ok', 'pular' (botao PULAR) ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados.
-    param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null, [scriptblock]$Teste = $null)
+    # (o InstallAware extrai la) e o setup do SQL Server, clicando sozinho nos botoes de avancar das janelas deles.
+    # Sem travar a tela. Com -Teste (ClickOnce), espera ate o Teste dizer que instalou. Devolve 'ok', 'pular' (botao PULAR) ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados.
+    param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null, [scriptblock]$Teste = $null, [switch]$ClickOnce)
     $setupSql = '(?i)^(setup|setup100|ScenarioEngine|SqlSetupBootstrapper|LandingPage|msiexec)$'
     $inicio = (Get-Date).AddSeconds(-5)
     $temp = [System.IO.Path]::GetTempPath().TrimEnd('\')
     $relogio = [System.Diagnostics.Stopwatch]::StartNew()
     $ultimaLeitura = [DateTime]::MinValue
     $livreDesde = $null
+    $clica = Enable-InstaladorUi
     while ($true) {
         Wait-UI 0.3
         if ($Janela.IsDisposed -or $Janela.Tag -eq 'parar') { return 'parar' }
         if ($Janela.Tag -eq 'pular') { return 'pular' }
         if ($AoEsperar) { try { & $AoEsperar ([int]$relogio.Elapsed.TotalSeconds) } catch {} }
-        if (((Get-Date) - $ultimaLeitura).TotalSeconds -lt 2) { continue }
+        if (((Get-Date) - $ultimaLeitura).TotalSeconds -lt 1.5) { continue }
         $ultimaLeitura = Get-Date
-        if ($Teste) {
-            if (& $Teste) { return 'ok' }
-            continue
-        }
-        if (-not $Processo.HasExited) { $livreDesde = $null; continue }
+
+        # Programas de instalacao rodando: o que abrimos, os da TEMP (o InstallAware extrai la; conta qualquer nome,
+        # o do NetPDV extraido tambem se chama NetPDV.exe), o setup do SQL e, no ClickOnce, o servico dele (dfsvc)
         $ocupado = $false
+        $janelas = @()
+        if (-not $Processo.HasExited) { $janelas += [int]$Processo.Id }
         foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+            if ($p.Id -eq $PID) { continue }
             $nome = "$($p.ProcessName)"
+            if ($ClickOnce -and $nome -eq 'dfsvc') { $janelas += [int]$p.Id; continue }
             $criado = $null
             try { $criado = $p.StartTime } catch { continue }
             if ($null -eq $criado -or $criado -lt $inicio) { continue }
             $caminho = ""
             try { $caminho = "$($p.Path)" } catch {}
-            # Na TEMP conta qualquer nome (o instalador do NetPDV extraido tambem se chama NetPDV.exe)
-            if ($caminho -ne "" -and $caminho.StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) { $ocupado = $true; break }
-            if ($nome -match $setupSql) { $ocupado = $true; break }
+            if (($caminho -ne "" -and $caminho.StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) -or $nome -match $setupSql) {
+                $ocupado = $true
+                $janelas += [int]$p.Id
+            }
         }
-        if ($ocupado) { $livreDesde = $null; continue }
+
+        # Clica no botao de avancar das janelas desses programas (se o instalador mostrar alguma)
+        if ($clica) {
+            foreach ($id in @($janelas | Select-Object -Unique)) {
+                $feito = ""
+                try { $feito = [InstaladorUi]::Avanca($id) } catch {}
+                if ($feito -ne "") { Log-Message "INFO" "Servidor completo: $feito" }
+            }
+        }
+
+        if ($Teste) {
+            if (& $Teste) { return 'ok' }
+            continue
+        }
+        if (-not $Processo.HasExited -or $ocupado) { $livreDesde = $null; continue }
         # Espera uns segundos livre antes de dar por terminado (entre uma etapa e outra o instalador troca de programa)
         if ($null -eq $livreDesde) { $livreDesde = Get-Date; continue }
         if (((Get-Date) - $livreDesde).TotalSeconds -ge 6) { return 'ok' }
@@ -23019,13 +23208,14 @@ function Install-ServidorCompleto {
                 }
                 if (-not $arquivos.ContainsKey($p.Id)) { continue }
                 if ($p.FechaSistema) { Close-NetControllSystem }
+                if ($p.EsperaInstalar) { Add-EditorConfiavelNetcontroll | Out-Null }
 
                 $comJanela = ("$($p.Args)" -eq "")
                 $tentativa = 1
                 while ($true) {
                     $modo = if ($comJanela) { "" } else { " (automático)" }
                     $l.Text = "▶  $($p.Nome)$modo"; $l.ForeColor = $corOk
-                    $lDica.Text = if ($p.EsperaInstalar) { "Clique em Instalar no aviso do $($p.Nome) e espere terminar." } elseif ($comJanela) { "Siga a janela do instalador do $($p.Nome) até o fim." } else { "Instalando sem janelas. Não precisa clicar em nada." }
+                    $lDica.Text = if ($comJanela -and -not $Script:InstaladorUiFalhou) { "Instalando. O Preparador clica sozinho nos botões; não precisa mexer." } elseif ($comJanela) { "Siga a janela do instalador do $($p.Nome) até o fim." } else { "Instalando sem janelas. Não precisa clicar em nada." }
                     $Button.Text = "Instalando $($p.Nome)..."
                     if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Servidor completo: instalando $($p.Nome)..." }
                     Log-Message "EXEC" "Servidor completo: instalando $($p.Nome)$modo"
@@ -23042,7 +23232,7 @@ function Install-ServidorCompleto {
                         break
                     }
                     $nomeLinha = $l.Text
-                    $res = Wait-InstaladorTerminar -Processo $proc -Janela $f -AoEsperar { param($s) $l.Text = "$nomeLinha  $([int][Math]::Floor($s / 60)):$('{0:D2}' -f ($s % 60))" } -Teste $(if ($p.EsperaInstalar) { $p.Teste } else { $null })
+                    $res = Wait-InstaladorTerminar -Processo $proc -Janela $f -AoEsperar { param($s) $l.Text = "$nomeLinha  $([int][Math]::Floor($s / 60)):$('{0:D2}' -f ($s % 60))" } -Teste $(if ($p.EsperaInstalar) { $p.Teste } else { $null }) -ClickOnce:([bool]$p.EsperaInstalar)
                     if ($res -eq 'parar') { $l.Text = "■  $($p.Nome) (parado)"; $l.ForeColor = 'Gray'; $fim = 'parar'; break }
                     if ($res -eq 'pular') {
                         $l.Text = "»  $($p.Nome) (pulado)"; $l.ForeColor = 'Gray'
@@ -26757,7 +26947,7 @@ $bServ.FlatAppearance.MouseOverBackColor = [System.Drawing.Color]::FromArgb(82, 
 $bServ.FlatAppearance.MouseDownBackColor = [System.Drawing.Color]::FromArgb(47, 41, 115)
 $bServ.Text = "Servidor completo (instalação automática)"; $bServ.Font = New-Object System.Drawing.Font("Segoe UI", 10, [System.Drawing.FontStyle]::Bold)
 $bServ.Cursor = 'Hand'
-$Script:ToolTip.SetToolTip($bServ, "Para servidor novo: instala em sequência, sem precisar clicar, o SQL Server 2019, o Concentrador, o NetPDV e a TecnoSpeed NFC-e. O botão MARCAR ESSENCIAIS marca esses 4; Link XMenu, XBot, XTag e OpenVSPE são marcados à mão (XBot e XTag abrem a janela deles para clicar em Instalar). O que já está instalado é pulado. Depois de cada um confere se instalou; se não der para confirmar, oferece abrir o instalador normal. Janela pequena no canto mostra o andamento, com o botão PARAR.")
+$Script:ToolTip.SetToolTip($bServ, "Para servidor novo: instala em sequência, sem precisar clicar, o SQL Server 2019, o Concentrador, o NetPDV e a TecnoSpeed NFC-e. O botão MARCAR ESSENCIAIS marca esses 4; Link XMenu, XBot, XTag e OpenVSPE são marcados à mão (XBot e XTag instalam sem o aviso do Windows: a Netcontroll entra nos Editores Confiáveis). O que já está instalado é pulado. Se algum instalador mostrar janela, o Preparador clica sozinho em Instalar / Avançar / Concluir (nunca em Cancelar; desmarca Reiniciar agora). Depois de cada um confere se instalou; se não der para confirmar, oferece abrir o instalador normal. Janela pequena no canto mostra o andamento, com o botão PARAR.")
 $bServ.Add_Click({ Install-ServidorCompleto $this })
 [void]$tbl.Controls.Add($bServ)
 
@@ -27115,6 +27305,7 @@ Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes 
 Log-Message "LOG" "---------------------------------------------------------------"
 Log-Message "LOG" "NOVO NA v6.16"
 Log-Message "SUCESSO" "  Novo botão Servidor completo: instala sozinho, em sequência e sem precisar clicar, o SQL 2019, o Concentrador, o NetPDV e a NFC-e; botão MARCAR ESSENCIAIS e opcionais Link XMenu, XBot, XTag e OpenVSPE"
+Log-Message "SUCESSO" "  Servidor completo: se um instalador mostrar janela, o Preparador clica sozinho nos botões (Instalar, Avançar, Concluir); XBot e XTag instalam sem o aviso do Windows"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
