@@ -23098,7 +23098,7 @@ function Install-ServidorCompleto {
         [System.Windows.Forms.MessageBox]::Show("Servidor pronto.`n`nInstalado: $nomes", "Servidor completo", "OK", "Information") | Out-Null
     }
     elseif ($fim -eq 'ok') {
-        Set-ButtonDone -Button $Button -Label "CONCLUÍDO COM AVISOS" -Kind 'cancel' -Nome $textoBotao
+        Set-ButtonDone -Button $Button -Label "COM AVISOS" -Kind 'cancel' -Nome $textoBotao
         foreach ($pr in $problemas) { Log-Message "ERRO" "Servidor completo: $pr" }
         [System.Windows.Forms.MessageBox]::Show("Terminou, mas confira:`n`n- $($problemas -join "`n- ")", "Servidor completo", "OK", "Warning") | Out-Null
     }
