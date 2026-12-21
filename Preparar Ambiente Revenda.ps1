@@ -22808,41 +22808,38 @@ function Get-PassosServidorCompleto {
 }
 
 function Wait-InstaladorTerminar {
-    # Espera o instalador e tudo o que ele abriu (setup.exe do SQL, msiexec...) fecharem, sem travar a tela. Os
-    # programas NetControll que o instalador abre no fim nao contam (senao esperaria o NetPDV fechar).
-    # Devolve 'ok' ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados (para mostrar o relogio).
+    # Espera o instalador fechar e, depois, os programas de instalacao que ele abriu: os que rodam da pasta TEMP
+    # (o InstallAware extrai la) e o setup do SQL Server. Sem travar a tela. Devolve 'ok' ou 'parar' (botao PARAR). $AoEsperar recebe os segundos passados.
     param([System.Diagnostics.Process]$Processo, $Janela, [scriptblock]$AoEsperar = $null)
-    $ignorar = '(?i)^(Concentrador|NetStart|NetServidor|NetTerminal|NetPrint|NetPDV|LinkXMenu|XMenu|AutoAtendimento.*|TabletCardapio|KDSMonitor|XBot.*|XTag.*|explorer|notepad|msedge|chrome|iexplore)\.exe$'
+    $setupSql = '(?i)^(setup|setup100|ScenarioEngine|SqlSetupBootstrapper|LandingPage|msiexec)$'
     $inicio = (Get-Date).AddSeconds(-5)
+    $temp = [System.IO.Path]::GetTempPath().TrimEnd('\')
     $relogio = [System.Diagnostics.Stopwatch]::StartNew()
-    $seguidos = @{}; $seguidos[[int]$Processo.Id] = $true
     $ultimaLeitura = [DateTime]::MinValue
+    $livreDesde = $null
     while ($true) {
         Wait-UI 0.3
         if ($Janela.IsDisposed -or $Janela.Tag -eq 'parar') { return 'parar' }
         if ($AoEsperar) { try { & $AoEsperar ([int]$relogio.Elapsed.TotalSeconds) } catch {} }
-        if (((Get-Date) - $ultimaLeitura).TotalSeconds -lt 1.5) { continue }
+        if (((Get-Date) - $ultimaLeitura).TotalSeconds -lt 2) { continue }
         $ultimaLeitura = Get-Date
-        $todos = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
-        if ($todos.Count -eq 0) {
-            if ($Processo.HasExited) { return 'ok' } else { continue }
+        if (-not $Processo.HasExited) { $livreDesde = $null; continue }
+        $ocupado = $false
+        foreach ($p in @(Get-Process -ErrorAction SilentlyContinue)) {
+            $nome = "$($p.ProcessName)"
+            $criado = $null
+            try { $criado = $p.StartTime } catch { continue }
+            if ($null -eq $criado -or $criado -lt $inicio) { continue }
+            $caminho = ""
+            try { $caminho = "$($p.Path)" } catch {}
+            # Na TEMP conta qualquer nome (o instalador do NetPDV extraido tambem se chama NetPDV.exe)
+            if ($caminho -ne "" -and $caminho.StartsWith($temp, [System.StringComparison]::OrdinalIgnoreCase)) { $ocupado = $true; break }
+            if ($nome -match $setupSql) { $ocupado = $true; break }
         }
-        # Filhos (e filhos dos filhos) criados depois que o instalador abriu; o pai pode ja ter fechado
-        $achou = $true
-        while ($achou) {
-            $achou = $false
-            foreach ($p in $todos) {
-                $id = [int]$p.ProcessId
-                if ($seguidos.ContainsKey($id)) { continue }
-                if (-not $seguidos.ContainsKey([int]$p.ParentProcessId)) { continue }
-                if ($p.CreationDate -and $p.CreationDate -lt $inicio) { continue }
-                if ("$($p.Name)" -match $ignorar) { continue }
-                $seguidos[$id] = $true; $achou = $true
-            }
-        }
-        if (-not $Processo.HasExited) { continue }
-        $vivos = @($todos | Where-Object { $seguidos.ContainsKey([int]$_.ProcessId) -and $_.CreationDate -ge $inicio })
-        if ($vivos.Count -eq 0) { return 'ok' }
+        if ($ocupado) { $livreDesde = $null; continue }
+        # Espera uns segundos livre antes de dar por terminado (entre uma etapa e outra o instalador troca de programa)
+        if ($null -eq $livreDesde) { $livreDesde = Get-Date; continue }
+        if (((Get-Date) - $livreDesde).TotalSeconds -ge 6) { return 'ok' }
     }
 }
 
@@ -22972,7 +22969,7 @@ function Install-ServidorCompleto {
                     finally { $Script:DeployMode = $false; $Global:XM_DOWNLOAD_IN_PROGRESS = $true; Clear-ButtonDone -Button $Button; $Button.Text = $textoBotao }
                     $exeVspe = @(Get-ChildItem -Path $Script:DownloadFolder -Filter "OpenVSPE_V*.exe" -Recurse -Depth 2 -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
                     if ($exeVspe.Count -gt 0) {
-                        try { Start-Process -FilePath $exeVspe[0].FullName -WorkingDirectory $exeVspe[0].DirectoryName -Verb RunAs; $l.Text = "✔  $($p.Nome) (aberto)"; $l.ForeColor = 'White' }
+                        try { Start-Process -FilePath $exeVspe[0].FullName -WorkingDirectory $exeVspe[0].DirectoryName; $l.Text = "✔  $($p.Nome) (aberto)"; $l.ForeColor = 'White' }
                         catch { $l.Text = "?  $($p.Nome) (abra a pasta)"; $l.ForeColor = $corAviso; $problemas += "OpenVSPE: não abriu, rode o OpenVSPE_V*.exe da pasta Arquivos Xmenu" }
                     }
                     else { $l.Text = "?  $($p.Nome) (não achei o exe)"; $l.ForeColor = $corAviso; $problemas += "OpenVSPE: não achei o OpenVSPE_V*.exe em Arquivos Xmenu" }
