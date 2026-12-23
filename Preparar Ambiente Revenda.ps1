@@ -22790,9 +22790,10 @@ function Get-PassosServidorCompleto {
         @{ Id = "SQL"; Nome = "SQL Server 2019"; Url = "https://www.netcontroll.com.br/util/instaladores/netpdv/SQL2019.exe"; Arquivo = "SQL2019.exe"; Args = "/s"; Obrigatorio = $true
             Teste = { Test-SqlServerInstalado } },
         @{ Id = "CONC"; Nome = "Concentrador"; Url = "https://www.netcontroll.com.br/util/instaladores/netpdv/InstaladorConcentrador.exe"; Arquivo = "Concentrador.exe"; Args = "/s"; Obrigatorio = $true
-            Teste = { (Test-ProgramaInstalado '(?i)^Concentrador') -or [bool](Find-ProgramaNetControll -Pasta "C:\Netcontroll" -Nome "Concentrador.exe") } },
+            # Pelo exe, nao pelo Programas e Recursos: a entrada "Concentrador 2.3" pode sobrar sem o programa
+            Teste = { [bool](Find-ProgramaNetControll -Pasta "C:\Netcontroll" -Nome "Concentrador.exe") -or [bool](Find-ProgramaNetControll -Pasta "C:\XMenu" -Nome "Concentrador.exe") } },
         @{ Id = "PDV"; Nome = "NetPDV"; Url = "https://netcontroll.com.br/util/instaladores/netpdv/1.3/55/0/NetPDV.exe"; Arquivo = "NetPDV.exe"; Args = "/s"; Obrigatorio = $true
-            Teste = { (Test-ProgramaInstalado '(?i)^NetPDV') -or (Test-Path -LiteralPath "C:\Netcontroll\NetPDV\NetPDV.exe") } },
+            Teste = { Test-Path -LiteralPath "C:\Netcontroll\NetPDV\NetPDV.exe" } },
         @{ Id = "NFCE"; Nome = "TecnoSpeed NFC-e"; Url = "https://netcontroll.com.br/util/instaladores/NFCE/11.1.7.27/InstaladorNFCe.exe"; Arquivo = "InstaladorNFCe.exe"; Args = "/s"; Obrigatorio = $true; FechaSistema = $true
             Teste = { Test-ProgramaInstalado '(?i)NFC-?e' } },
         @{ Id = "LINK"; Nome = "Link XMenu"; Url = "https://netcontroll.com.br/util/instaladores/LinkXMenu/10/11/LinkXMenu.exe"; Arquivo = "LinkXMenu.exe"; Args = "/s"
