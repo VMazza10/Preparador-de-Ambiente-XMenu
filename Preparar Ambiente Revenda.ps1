@@ -1,6 +1,6 @@
 ﻿# =============================================================================
 # PREPARADOR XMENU - VERSAO REVENDA
-# Baseado na v6.16
+# Baseado na v6.18
 # Alteracoes Revenda:
 #   - Wallpaper: um dos 3 fundos de revenda (Fundos/revenda-1..3.jpg), sorteado a cada preparo
 #   - Removido: Atalhos de Suporte e Pasta Netcontroll
@@ -22193,8 +22193,8 @@ function Start-Download {
                 $Button.Text = "✔ $originalText"
                 Set-ButtonDone -Button $Button -Label "BAIXADO"
             }
-            elseif ($Script:DownloadSemExecutar) {
-                # So baixar, sem abrir (o Servidor completo abre os instaladores um de cada vez, na ordem)
+            elseif ($Script:DownloadSemAbrir) {
+                # So baixar, sem abrir: quem chamou cuida da instalacao (ex.: Chromin e Servidor completo, sem cliques)
                 Log-Message "SUCESSO" "Arquivo salvo em: $destPath"
                 $Button.Text = $originalText
             }
@@ -22738,6 +22738,117 @@ function Install-OpenVspe {
     Start-Download $info.Url $info.Arquivo $Button
 }
 
+# -----------------------------------------------------------------------------
+# CHROMIN (FIREMIN PARA O CHROME)
+# Baixa o instalador oficial, instala sem cliques (Inno Setup) e deixa configurado: Chrome, Gestor do iFood, portugues
+# e abrir com o Windows. O Chromin guarda as opcoes em %APPDATA%\Rizonesoft\Chromin\Chromin.ini, por usuario.
+# -----------------------------------------------------------------------------
+$Script:ChrominUrl = "https://rizonesoft.com/?gdm_process_download=1&download_id=18326"
+$Script:ChrominNome = "Chromin 11 (Chrome gasta menos RAM)"
+
+function Set-ChrominConfig {
+    # Troca so as chaves do Preparador na secao [Chromin]; o resto do ini (e os programas que o cliente ja tinha
+    # em Extended Processes) fica como esta. Cria o arquivo se ele ainda nao existir.
+    param([string]$Ini, [string]$Chrome = "", [string[]]$Extras = @("Gestor de Pedidos.exe"))
+    $linhas = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $Ini) { foreach ($l in [System.IO.File]::ReadAllLines($Ini, [System.Text.Encoding]::Default)) { $linhas.Add($l) } }
+    $ini0 = -1
+    for ($i = 0; $i -lt $linhas.Count; $i++) { if ($linhas[$i].Trim() -ieq "[Chromin]") { $ini0 = $i; break } }
+    if ($ini0 -lt 0) { $linhas.Insert(0, "[Chromin]"); $ini0 = 0 }
+
+    $valores = [ordered]@{ Language = "pt-BR"; FirstRun = "1"; BoostEnabled = "1"; Boost = "500"; LimitEnabled = "1"; ReduceLimit = "100"; EnableExtendedProcs = "1"; ExtendedProcs = "" }
+    if ($Chrome -ne "") { $valores["BrowserPath"] = $Chrome }
+    $posicao = @{}
+    $fim = $ini0 + 1
+    while ($fim -lt $linhas.Count -and -not $linhas[$fim].TrimStart().StartsWith("[")) {
+        $p = $linhas[$fim].IndexOf("=")
+        if ($p -gt 0) { $posicao[$linhas[$fim].Substring(0, $p).Trim()] = $fim }
+        $fim++
+    }
+    $programas = @()
+    if ($posicao.ContainsKey("ExtendedProcs")) {
+        $atual = $linhas[$posicao["ExtendedProcs"]]
+        $programas = @($atual.Substring($atual.IndexOf("=") + 1).Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+    }
+    foreach ($e in $Extras) { if ($programas -notcontains $e) { $programas += $e } }
+    $valores["ExtendedProcs"] = $programas -join ", "
+    # Primeiro as que ja existem (nao mudam de linha); as novas entram logo abaixo de [Chromin]
+    $novas = @()
+    foreach ($k in $valores.Keys) {
+        if ($posicao.ContainsKey($k)) { $linhas[$posicao[$k]] = "$k=$($valores[$k])" } else { $novas += "$k=$($valores[$k])" }
+    }
+    for ($n = $novas.Count - 1; $n -ge 0; $n--) { $linhas.Insert($ini0 + 1, $novas[$n]) }
+    $pasta = Split-Path -Parent $Ini
+    if (-not (Test-Path -LiteralPath $pasta)) { New-Item -ItemType Directory -Path $pasta -Force -ErrorAction Stop | Out-Null }
+    [System.IO.File]::WriteAllLines($Ini, $linhas.ToArray(), [System.Text.Encoding]::Default)
+}
+
+function Install-Chromin {
+    param($Button)
+    # Segundo clique: tira o resultado do anterior (senao o texto acumula "✔ ✔")
+    if (-not $Global:XM_DOWNLOAD_IN_PROGRESS) { Clear-ButtonDone -Button $Button; $Button.Text = $Script:ChrominNome }
+    $Script:DownloadSemAbrir = $true
+    try { Start-Download $Script:ChrominUrl "Chromin_Setup.exe" $Button }
+    finally { $Script:DownloadSemAbrir = $false }
+    if (-not $Script:UltimoDownloadOk) { return }
+
+    $setup = Join-Path $Script:DownloadFolder "Chromin_Setup.exe"
+    $Global:XM_DOWNLOAD_IN_PROGRESS = $true
+    try { if ($tbl) { $tbl.Enabled = $false } } catch {}
+    try {
+        Clear-ButtonDone -Button $Button
+        $Button.Text = "Instalando o Chromin..."
+        # Vai instalar sozinho e como administrador: so roda se for mesmo o instalador assinado pelo autor
+        $assinatura = Get-AuthenticodeSignature -LiteralPath $setup -ErrorAction Stop
+        if ("$($assinatura.Status)" -ne "Valid" -or "$($assinatura.SignerCertificate.Subject)" -notlike "*Derick Payne*") {
+            throw "a assinatura digital do instalador não confere ($($assinatura.Status)); nada foi instalado"
+        }
+        # O Chromin so le o ini quando abre: fecha antes de instalar e configurar
+        Get-Process -Name "Chromin" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+        Log-Message "EXEC" "Instalando o Chromin sem cliques..."
+        $proc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -WorkingDirectory $Script:DownloadFolder -PassThru -ErrorAction Stop
+        [void]$proc.Handle   # sem isso o PowerShell 5.1 devolve ExitCode vazio
+        $relogio = [System.Diagnostics.Stopwatch]::StartNew()
+        while (-not $proc.HasExited -and $relogio.Elapsed.TotalSeconds -lt 180) { Wait-UI 0.2 }
+        if (-not $proc.HasExited) { throw "o instalador não terminou em 3 minutos" }
+        if ($proc.ExitCode -ne 0) { throw "o instalador terminou com o código $($proc.ExitCode)" }
+        $exe = @("$env:ProgramW6432\Rizonesoft\Chromin\Chromin.exe", "$env:ProgramFiles\Rizonesoft\Chromin\Chromin.exe", "${env:ProgramFiles(x86)}\Rizonesoft\Chromin\Chromin.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+        if ("$exe" -eq "") { throw "o instalador terminou, mas não achei o Chromin.exe em Arquivos de Programas" }
+
+        # Configuracao e inicializacao de quem usa o PC (o Preparador pode estar aberto com outro administrador)
+        $inicializar = Get-PastaInicializarUsuario
+        $sufixo = "\Microsoft\Windows\Start Menu\Programs\Startup"
+        $appData = if ($inicializar.EndsWith($sufixo, [System.StringComparison]::OrdinalIgnoreCase)) { $inicializar.Substring(0, $inicializar.Length - $sufixo.Length) } else { $env:APPDATA }
+        $chrome = Get-ChromeExecutable
+        Set-ChrominConfig -Ini (Join-Path $appData "Rizonesoft\Chromin\Chromin.ini") -Chrome $chrome
+        if ($chrome -eq "") { Log-Message "INFO" "Chromin: o Google Chrome não está instalado neste PC. Depois de instalar o Chrome, clique de novo no botão do Chromin" }
+
+        # O mesmo atalho que a opcao "iniciar com o Windows" do Chromin cria
+        if (-not (Test-Path -LiteralPath $inicializar)) { New-Item -ItemType Directory -Path $inicializar -Force -ErrorAction Stop | Out-Null }
+        $lnk = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $inicializar "Chromin.lnk"))
+        $lnk.TargetPath = $exe
+        $lnk.WorkingDirectory = Split-Path -Parent $exe
+        $lnk.Save()
+
+        # Pelo Explorer, abre com o usuario logado (e nao com o administrador do Preparador)
+        Start-Process -FilePath "explorer.exe" -ArgumentList "`"$exe`""
+        Log-Message "SUCESSO" "Chromin instalado e configurado: $(if ($chrome -ne '') { 'Chrome, ' })Gestor do iFood, português, a cada 500 ms acima de 100 MB, e abre com o Windows"
+        $Button.Text = "✔ $($Script:ChrominNome)"
+        Set-ButtonDone -Button $Button -Label "CONFIGURADO"
+    }
+    catch {
+        Log-Message "ERRO" "Chromin: $($_.Exception.Message)"
+        $Button.Text = $Script:ChrominNome
+        Set-ButtonDone -Button $Button -Label "FALHOU" -Kind 'erro' -Nome $Script:ChrominNome
+        [System.Windows.Forms.MessageBox]::Show("Não consegui deixar o Chromin pronto:`n`n$($_.Exception.Message)`n`nO instalador está em:`n$setup", "Chromin", "OK", "Warning") | Out-Null
+    }
+    finally {
+        $Global:XM_DOWNLOAD_IN_PROGRESS = $false
+        try { if ($tbl) { $tbl.Enabled = $true } } catch {}
+    }
+}
+
 function Install-VSPE-Combined {
     param($Button)
     if ($Script:IsDownloading) { 
@@ -23143,9 +23254,9 @@ function Install-ServidorCompleto {
             $linhas[$p.Id].Text = "↓  $($p.Nome) (baixando)"; $linhas[$p.Id].ForeColor = $corAviso
             $lDica.Text = "Baixando os instaladores..."
             $Button.Text = "Baixando $($p.Nome)..."
-            $Script:DownloadSemExecutar = $true
+            $Script:DownloadSemAbrir = $true
             try { Start-Download $p.Url $p.Arquivo $Button }
-            finally { $Script:DownloadSemExecutar = $false; Clear-ButtonDone -Button $Button }
+            finally { $Script:DownloadSemAbrir = $false; Clear-ButtonDone -Button $Button }
             if (-not $Script:UltimoDownloadOk) {
                 $linhas[$p.Id].Text = "✖  $($p.Nome) (não baixou)"; $linhas[$p.Id].ForeColor = $corErro
                 if ($Script:UltimoDownloadCancelado) { $fim = 'parar'; break }
@@ -23252,7 +23363,7 @@ function Install-ServidorCompleto {
     }
     finally {
         $Global:XM_DOWNLOAD_IN_PROGRESS = $false
-        $Script:DownloadSemExecutar = $false
+        $Script:DownloadSemAbrir = $false
         try { $f.Close(); $f.Dispose() } catch {}
         $Button.Text = $textoBotao
         if ($Script:StatusLabel) { $Script:StatusLabel.Text = "Pronto." }
@@ -25998,7 +26109,7 @@ $formWidth = if ($screen.Width -lt 1000) { 900 } else { 1000 }
 $formHeight = if ($screen.Height -lt 800) { 700 } else { 800 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.16 - REVENDA"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.18 - REVENDA"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26788,6 +26899,10 @@ function Add-Btn {
     elseif ($U -eq "RESETAR-SA") {
         $b.Add_Click({ Show-ResetarSa $this })
     }
+    elseif ($U -eq "CHROMIN") {
+        $b.Add_Click({ Install-Chromin $this })
+        Add-CopiarLinkAoBotao $b $Script:ChrominUrl $T
+    }
     elseif ($U -eq "OPENVSPE") {
         # Link resolvido na hora do clique (ultima Release publicada)
         $b.Add_Click({ Install-OpenVspe $this })
@@ -26933,6 +27048,8 @@ Add-Btn "TeamViewer Full" "" "https://download.teamviewer.com/download/TeamViewe
 Add-Btn "TeamViewer com senha" "" "https://www.netcontroll.com.br/util/TeamViewerAtendimento.exe" "TeamViewerAtendimento.exe" -Help "TeamViewer QuickSupport de atendimento da NetControll, com senha: roda sem instalar; é só passar o ID para o suporte."
 Add-Btn "AnyDesk" "" "https://download.anydesk.com/AnyDesk.exe" "AnyDesk.exe" -Help "Ferramenta de acesso remoto AnyDesk."
 Add-Btn "Google Chrome" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/ChromeSetup.exe" "ChromeSetup.exe" -Help "Instalador online do navegador Google Chrome."
+# Link oficial da Rizonesoft (Chromin = Firemin para o Chrome). Instalador assinado por Derick Payne (Open Source Developer)
+Add-Btn $Script:ChrominNome "" "CHROMIN" "" -Help "Programa que faz o Google Chrome gastar menos memória RAM. Fica ao lado do relógio e, sempre que o Chrome passa de 100 MB, libera a memória que ele não está usando. Ajuda em PC com pouca memória ou que fica lento com o Chrome aberto.`r`n`r`nO botão faz tudo sozinho: baixa, instala sem cliques e deixa pronto, em português, com o Chrome e o Gestor do iFood já configurados e abrindo com o Windows.`r`n`r`nPara incluir outro programa: abra o Chromin e adicione o .exe em Processos estendidos (Extended Processes). É o Firemin, da Rizonesoft, na versão para o Chrome."
 Add-Btn "PDV EDGE (Criar Atalho)" "" "PDV-EDGE-SHORTCUT" "" -Color $colorBlue -Help "Cria na Área de Trabalho o atalho do NetPDV para abrir pelo Microsoft Edge em modo aplicativo/tela cheia."
 Add-Btn "Totem Chrome (Criar Atalho)" "" "TOTEM-CHROME" "" -Color $colorBlue -Help "Cria o atalho Totem XMenu: abre o totem (http://IP-do-servidor/TOTEM/) no Chrome em tela cheia, sem o aviso de restaurar páginas e sem zoom ou voltar página pelo toque. Pode abrir sozinho quando o Windows inicia (pasta Inicializar). O IP fica no próprio atalho: para trocar, Propriedades > Destino. Confere se o totem responde antes de criar, coloca o fundo do totem (imagem em pé, para a tela vertical) e deixa os ícones da Área de Trabalho grandes, para o toque. Para só preparar o ambiente, sem atalho: Totem Auto-Atendimento (ZIP) > aba Ambiente."
 Add-Btn "Revo Uninstaller" "" "https://download.revouninstaller.com/download/revosetup.exe" "revosetup.exe" -Help "Utilitário para desinstalação completa de programas e limpeza de restos."
@@ -27200,7 +27317,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.16 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.18 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -27209,14 +27326,15 @@ Log-Message "LOG" "  PREPARAR AMBIENTE WINDOWS .. ajusta energia, UAC e desempen
 Log-Message "LOG" "  SERVIDOR NOVO .............. instala SQL, Concentrador, NetPDV e NFC-e sozinho, em sequência"
 Log-Message "LOG" "  BANCO DE DADOS ............. instaladores do SQL Server"
 Log-Message "LOG" "  PROGRAMAS NETCONTROLL ...... NetPDV, Concentrador, Link XMenu, XBot, XTag, Tablet, Totem e KDS"
-Log-Message "LOG" "  EXTERNOS ................... acesso remoto, Chrome, TEF HUB, balança, PIN Pad e ferramentas de rede"
+Log-Message "LOG" "  EXTERNOS ................... acesso remoto, Chrome, Chromin, TEF HUB, balança, PIN Pad e ferramentas de rede"
 Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backup, XMLs e reparos do Windows"
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.16"
+Log-Message "LOG" "NOVO NA v6.18"
 Log-Message "SUCESSO" "  Novo botão Servidor completo: instala sozinho, em sequência e sem precisar clicar, o SQL 2019, o Concentrador, o NetPDV e a NFC-e; botão MARCAR ESSENCIAIS e opcionais Link XMenu, XBot, XTag e OpenVSPE"
 Log-Message "SUCESSO" "  Servidor completo: se um instalador mostrar janela, o Preparador clica sozinho nos botões (Instalar, Avançar, Concluir); XBot e XTag instalam sem o aviso do Windows"
+Log-Message "SUCESSO" "  Externos: novo botão Chromin 11, que faz o Chrome gastar menos memória RAM: instala sem cliques e já deixa configurado com o Chrome, o Gestor do iFood, em português e abrindo com o Windows"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
