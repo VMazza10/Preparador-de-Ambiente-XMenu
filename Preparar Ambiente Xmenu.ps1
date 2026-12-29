@@ -22774,7 +22774,7 @@ function Install-OpenVspe {
 # e abrir com o Windows. O Chromin guarda as opcoes em %APPDATA%\Rizonesoft\Chromin\Chromin.ini, por usuario.
 # -----------------------------------------------------------------------------
 $Script:ChrominUrl = "https://rizonesoft.com/?gdm_process_download=1&download_id=18326"
-$Script:ChrominNome = "Chromin 11 (Firemin para o Chrome)"
+$Script:ChrominNome = "Chromin 11 (Chrome gasta menos RAM)"
 
 function Set-ChrominConfig {
     # Troca so as chaves do Preparador na secao [Chromin]; o resto do ini (e os programas que o cliente ja tinha
@@ -26617,7 +26617,7 @@ Add-Btn "TeamViewer com senha" "" "https://www.netcontroll.com.br/util/TeamViewe
 Add-Btn "AnyDesk" "" "https://download.anydesk.com/AnyDesk.exe" "AnyDesk.exe" -Help "Ferramenta de acesso remoto AnyDesk."
 Add-Btn "Google Chrome" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/ChromeSetup.exe" "ChromeSetup.exe" -Help "Instalador online do navegador Google Chrome."
 # Link oficial da Rizonesoft (Chromin = Firemin para o Chrome). Instalador assinado por Derick Payne (Open Source Developer)
-Add-Btn "Chromin 11 (Firemin para o Chrome)" "" "CHROMIN" "" -Help "Chromin, da Rizonesoft (o Firemin feito para o Chrome): fica ao lado do relógio e reduz a memória RAM usada pelo navegador. Baixa, instala sem cliques e já deixa configurado: Chrome, Gestor do iFood (Gestor de Pedidos.exe), em português, a cada 500 ms quando passa de 100 MB, e abrindo com o Windows. Para incluir outros programas: Extended Processes, na tela do Chromin."
+Add-Btn $Script:ChrominNome "" "CHROMIN" "" -Help "Programa que faz o Google Chrome gastar menos memória RAM. Fica ao lado do relógio e, sempre que o Chrome passa de 100 MB, libera a memória que ele não está usando. Ajuda em PC com pouca memória ou que fica lento com o Chrome aberto.`r`n`r`nO botão faz tudo sozinho: baixa, instala sem cliques e deixa pronto, em português, com o Chrome e o Gestor do iFood já configurados e abrindo com o Windows.`r`n`r`nPara incluir outro programa: abra o Chromin e adicione o .exe em Processos estendidos (Extended Processes). É o Firemin, da Rizonesoft, na versão para o Chrome."
 Add-Btn "PDV EDGE (Criar Atalho)" "" "PDV-EDGE-SHORTCUT" "" -Color $colorBlue -Help "Cria na Área de Trabalho o atalho do NetPDV para abrir pelo Microsoft Edge em modo aplicativo/tela cheia."
 Add-Btn "Totem Chrome (Criar Atalho)" "" "TOTEM-CHROME" "" -Color $colorBlue -Help "Cria o atalho Totem XMenu: abre o totem (http://IP-do-servidor/TOTEM/) no Chrome em tela cheia, sem o aviso de restaurar páginas e sem zoom ou voltar página pelo toque. Pode abrir sozinho quando o Windows inicia (pasta Inicializar). O IP fica no próprio atalho: para trocar, Propriedades > Destino. Confere se o totem responde antes de criar, coloca o fundo do totem (imagem em pé, para a tela vertical) e deixa os ícones da Área de Trabalho grandes, para o toque. Para só preparar o ambiente, sem atalho: Totem Auto-Atendimento (ZIP) > aba Ambiente."
 Add-Btn "Revo Uninstaller" "" "https://download.revouninstaller.com/download/revosetup.exe" "revosetup.exe" -Help "Utilitário para desinstalação completa de programas e limpeza de restos."
@@ -26902,7 +26902,7 @@ Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
 Log-Message "LOG" "NOVO NA v6.17"
-Log-Message "SUCESSO" "  Externos: novo botão Chromin 11 (o Firemin para o Chrome), que reduz a memória RAM usada pelo navegador: instala sem cliques e já deixa configurado com o Chrome, o Gestor do iFood, em português e abrindo com o Windows"
+Log-Message "SUCESSO" "  Externos: novo botão Chromin 11, que faz o Chrome gastar menos memória RAM: instala sem cliques e já deixa configurado com o Chrome, o Gestor do iFood, em português e abrindo com o Windows"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
