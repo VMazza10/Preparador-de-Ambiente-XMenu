@@ -32,7 +32,7 @@ Antes isso era um passo a passo manual ([tutorial antigo](Recursos/Tutorial%20de
 - **Banco de dados:** SQL Server 2008 e 2019, SQL 2019 + SSMS
 - **Programas Netcontroll:** NetPDV, Concentrador, Link XMenu, XBot, XTag Client, Cardápio Tablet e Totem de Autoatendimento
 - **Fiscal e periféricos:** TecnoSpeed NFC-e, VSPE + Epson Virtual Port, driver de balança serial
-- **Externos:** TeamViewer, AnyDesk, Google Chrome, Revo Uninstaller, TEF HUB, Advanced IP Scanner e Balança Teste
+- **Externos:** TeamViewer, AnyDesk, Google Chrome, Chromin, Revo Uninstaller, TEF HUB, Advanced IP Scanner e Balança Teste
 
 ### Suporte e diagnóstico
 - **Impressoras:** compartilhamento, drivers por marca/modelo e impressoras LPR — cria a impressora, imprime teste e corrige a porta sozinha quando o IP do PC da impressora muda (acha o PC pelo MAC e pelo nome na rede)

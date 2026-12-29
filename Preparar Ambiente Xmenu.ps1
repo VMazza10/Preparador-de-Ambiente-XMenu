@@ -1,5 +1,5 @@
 ﻿# =============================================================================
-# PREPARADOR XMENU v6.15
+# PREPARADOR XMENU v6.17
 # Visual: Dashboard Moderno
 # Correcoes:
 #   - CRITICO: Removido DoEvents do loop de evento de download (causava crash).
@@ -25573,7 +25573,7 @@ $formWidth = if ($screen.Width -lt 1200) { $screen.Width - 50 } else { 1200 }
 $formHeight = if ($screen.Height -lt 900) { $screen.Height - 50 } else { 900 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.15"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.17"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26496,6 +26496,8 @@ Add-Btn "TeamViewer Full" "" "https://download.teamviewer.com/download/TeamViewe
 Add-Btn "TeamViewer com senha" "" "https://www.netcontroll.com.br/util/TeamViewerAtendimento.exe" "TeamViewerAtendimento.exe" -Help "TeamViewer QuickSupport de atendimento da NetControll, com senha: roda sem instalar; é só passar o ID para o suporte."
 Add-Btn "AnyDesk" "" "https://download.anydesk.com/AnyDesk.exe" "AnyDesk.exe" -Help "Ferramenta de acesso remoto AnyDesk."
 Add-Btn "Google Chrome" "" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/ChromeSetup.exe" "ChromeSetup.exe" -Help "Instalador online do navegador Google Chrome."
+# Link oficial da Rizonesoft (Chromin = Firemin para o Chrome). Instalador assinado por Derick Payne (Open Source Developer)
+Add-Btn "Chromin 11 (Firemin para o Chrome)" "" "https://rizonesoft.com/?gdm_process_download=1&download_id=18326" "Chromin_Setup.exe" -Help "Chromin, da Rizonesoft (o Firemin feito para o Chrome): fica ao lado do relógio e reduz de tempos em tempos a memória RAM usada pelo navegador. Para incluir outros programas, como o Gestor do iFood, marque Enable extended processes e adicione o executável em Extended Processes. Para abrir junto com o Windows, marque Start Chromin when Windows starts."
 Add-Btn "PDV EDGE (Criar Atalho)" "" "PDV-EDGE-SHORTCUT" "" -Color $colorBlue -Help "Cria na Área de Trabalho o atalho do NetPDV para abrir pelo Microsoft Edge em modo aplicativo/tela cheia."
 Add-Btn "Totem Chrome (Criar Atalho)" "" "TOTEM-CHROME" "" -Color $colorBlue -Help "Cria o atalho Totem XMenu: abre o totem (http://IP-do-servidor/TOTEM/) no Chrome em tela cheia, sem o aviso de restaurar páginas e sem zoom ou voltar página pelo toque. Pode abrir sozinho quando o Windows inicia (pasta Inicializar). O IP fica no próprio atalho: para trocar, Propriedades > Destino. Confere se o totem responde antes de criar, coloca o fundo do totem (imagem em pé, para a tela vertical) e deixa os ícones da Área de Trabalho grandes, para o toque. Para só preparar o ambiente, sem atalho: Totem Auto-Atendimento (ZIP) > aba Ambiente."
 Add-Btn "Revo Uninstaller" "" "https://download.revouninstaller.com/download/revosetup.exe" "revosetup.exe" -Help "Utilitário para desinstalação completa de programas e limpeza de restos."
@@ -26766,7 +26768,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.15 - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.17 - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26774,12 +26776,13 @@ Log-Message "LOG" "COMO USAR"
 Log-Message "LOG" "  PREPARAR AMBIENTE WINDOWS .. ajusta energia, UAC e desempenho do PC num clique"
 Log-Message "LOG" "  BANCO DE DADOS ............. instaladores do SQL Server"
 Log-Message "LOG" "  PROGRAMAS NETCONTROLL ...... NetPDV, Concentrador, Link XMenu, XBot, XTag, Tablet, Totem e KDS"
-Log-Message "LOG" "  EXTERNOS ................... acesso remoto, Chrome, TEF HUB, balança, PIN Pad e ferramentas de rede"
+Log-Message "LOG" "  EXTERNOS ................... acesso remoto, Chrome, Chromin, TEF HUB, balança, PIN Pad e ferramentas de rede"
 Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backup, XMLs e reparos do Windows"
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.15"
+Log-Message "LOG" "NOVO NA v6.17"
+Log-Message "SUCESSO" "  Externos: novo botão Chromin 11 (o Firemin para o Chrome), que reduz a memória RAM usada pelo navegador; em Extended Processes dá para incluir outros programas, como o Gestor do iFood"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: CRIAR O SA2 já grava a seção [Rede] no NetPDV.ini do Concentrador (Usuario=sa2, Senha=netcontroll, Servidor=nome do PC) e VOLTAR PARA O SA tira essa seção; backup do ini em Arquivos Xmenu\Backup NetPDV.ini"
