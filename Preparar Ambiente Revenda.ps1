@@ -1,6 +1,6 @@
 ﻿# =============================================================================
 # PREPARADOR XMENU - VERSAO REVENDA
-# Baseado na v6.17
+# Baseado na v6.19
 # Alteracoes Revenda:
 #   - Wallpaper: um dos 3 fundos de revenda (Fundos/revenda-1..3.jpg), sorteado a cada preparo
 #   - Removido: Atalhos de Suporte e Pasta Netcontroll
@@ -16803,9 +16803,15 @@ function Get-CatalogoDrivers {
     $colorElginUtil = & $rgb 15 60 110; $colorBemaUtil = & $rgb 20 80 45; $colorEpsonUtil = & $rgb 60 25 95; $colorTancaUtil = & $rgb 110 50 15
 
     $secao = "ELGIN"; $corSecao = & $rgb 80 160 255
-    & $baixar "  [DRIVER] Elgin i9 / i7  (v1.7.3)" "$baseUrl/Elgin/Elgin_i7_i9_v1.7.3.exe" "Elgin_i7_i9_v1.7.3.exe" $colorElgin
+    # Pasta oficial da Elgin no GitHub. Cada driver atende modelos diferentes: 1.7.3 = i7 e i9; 1.8.0 = i9 e MP-4200 HS; 1.8.2 = tambem a i9 FULL 2
+    $elginUrl = "https://raw.githubusercontent.com/ElginDeveloperCommunity/Impressoras/master/Impressoras%20N%C3%A3o%20Fiscais"
+    $i9Url = "$elginUrl/Utilit%C3%A1rios%20Elgin/i9"; $i9Full2Url = "$elginUrl/Utilit%C3%A1rios%20Elgin/i9%20FULL%202"
+    & $baixar "  [DRIVER] Elgin i7  (v1.7.3)" "$baseUrl/Elgin/Elgin_i7_i9_v1.7.3.exe" "Elgin_i7_i9_v1.7.3.exe" $colorElgin
+    & $baixar "  [DRIVER] Elgin i9  (v1.8.0 oficial Elgin - ZIP)" "$i9Url/Drivers/ELGIN%20i9%20Printer%20Driver_v-1.8.0.zip" "Elgin_i9_Driver_v1.8.0.zip" $colorElgin
+    & $baixar "  [DRIVER] Elgin i9 Full 2  (v1.8.2 oficial Elgin)" "$i9Full2Url/driver/win%201.8.2.exe" "Elgin_i9_Full_2_Driver_v1.8.2.exe" $colorElgin
     & $baixar "  [DRIVER] Elgin i8  (v7.1.7)" "$baseUrl/Elgin/Elgin_i8_v7.1.7.exe" "Elgin_i8_v7.1.7.exe" $colorElgin
-    & $baixar "  [UTILITÁRIO] Elgin i9 Utility  (v1.2.2.24)" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/UTILITY.ELGIN.I9.E.I7.1.exe" "UTILITY.ELGIN.I9.E.I7.1.exe" $colorElginUtil
+    & $baixar "  [UTILITÁRIO] Elgin i9 / i7 Utility  (v1.2.2.37 oficial Elgin)" "$i9Url/Utilit%C3%A1rios/ELGINUtilitySetup%20V1.2.2.37.exe" "Elgin_i9_Utility_v1.2.2.37.exe" $colorElginUtil
+    & $baixar "  [UTILITÁRIO] Elgin i9 Full 2 Utility  (v1.2.2.41 oficial Elgin)" "$i9Full2Url/utility/Utility%201.2.2.41.exe" "Elgin_i9_Full_2_Utility_v1.2.2.41.exe" $colorElginUtil
     & $baixar "  [UTILITÁRIO] Elgin i7 / i8 Utility  (v3.2)" "$baseUrl/Utilities/Elgin_i7-i8_Utility_v3.2.exe" "Elgin_i7-i8_Utility_v3.2.exe" $colorElginUtil
 
     $secao = "BEMATECH"; $corSecao = & $rgb 80 200 120
@@ -16813,7 +16819,7 @@ function Get-CatalogoDrivers {
     # Spooler mais novo da Bematech (assinado por Bematech Hardware Ltda): so para os modelos novos
     & $baixar "  [DRIVER] Bematech MP-4200 TH ADV / PP-10  (Spooler x64 v6.0.1.0)" "$baseUrl/Bematech/BematechSpoolerDrivers_x64_v6.0.1.0.exe" "BematechSpoolerDrivers_x64_v6.0.1.0.exe" $colorBema
     & $baixar "  [DRIVER] Bematech MP-5100 TH  (Spooler x64 v5.0.0.4)" "$baseUrl/Bematech/BematechSpoolerDrivers_x64_v5.0.0.4.exe" "BematechSpoolerDrivers_x64_v5.0.0.4.exe" $colorBema
-    & $baixar "  [DRIVER] Bematech MP-4200 HS  (v1.7.7)" "$baseUrl/Bematech/Bematech%20MP-4200-HS_Driver_v1.7.7.exe" "Bematech_MP-4200-HS_Driver_v1.7.7.exe" $colorBema
+    & $baixar "  [DRIVER] Bematech MP-4200 HS  (v1.8.0 oficial Elgin - ZIP)" "$elginUrl/Utilit%C3%A1rios%20Bematech/MP-4200%20HS/Drivers/Windows/ELGIN%20Printer%20Driver_v-1.8.0.exe.zip" "Bematech_MP-4200-HS_Driver_v1.8.0.zip" $colorBema
     & $baixar "  [DRIVER] Bematech MP-2800 TH  (Spooler v1.3)" "$baseUrl/Bematech/Bematech_MP_2800_SpoolerDrivers_v1.3.exe" "Bematech_MP_2800_SpoolerDrivers_v1.3.exe" $colorBema
     & $baixar "  [UTILITÁRIO] Bematech Utility  (v2.10.04 x64)" "$baseUrl/Utilities/Bematech_Utility_v2.10.04_x64.exe" "Bematech_Utility_v2.10.04_x64.exe" $colorBemaUtil
     & $baixar "  [UTILITÁRIO] Bematech MP-2800 TH Utility  (v1.4)" "$baseUrl/Utilities/Bematech_MP-2800_TH_Utility_v1.4.exe" "Bematech_MP-2800_TH_Utility_v1.4.exe" $colorBemaUtil
@@ -16822,6 +16828,7 @@ function Get-CatalogoDrivers {
     & $baixar "  [DRIVER] Epson TM-T20  (APD v5.6.0.0)" "$baseUrl/Epson/Epson_TM-T20_v5.6.0.0.exe" "Epson_TM-T20_v5.6.0.0.exe" $colorEpson
     & $baixar "  [DRIVER] Epson TM-T20X  (APD v6.1.0.0)" "$baseUrl/Epson/Epson_TM-T20X_v6.1.0.0.exe" "Epson_TM-T20X_v6.1.0.0.exe" $colorEpson
     & $baixar "  [DRIVER] Epson TM-T20X II  (APD v6.9.1.0)" "$baseUrl/Epson/Epson_TM-20X-II_Driver_v6.9.1.0.exe" "Epson_TM-20X-II_Driver_v6.9.1.0.exe" $colorEpson
+    & $baixar "  [DRIVER] Epson TM-T88VII  (APD v6.7.1.0)" "$baseUrl/Epson/Epson_TM-T88_VII_Driver_v6.7.1.0.exe" "Epson_TM-T88_VII_Driver_v6.7.1.0.exe" $colorEpson
     & $baixar "  [UTILITÁRIO] Epson NetConfig  (v4.9.5)" "$baseUrl/Utilities/Epson_NetConfig_v4_9_5.exe" "Epson_NetConfig_v4_9_5.exe" $colorEpsonUtil
     # O Download Center da Epson recusa downloads fora do navegador (403): a versao mais nova abre no site
     $epsonDc = "https://download-center.epson.com/softwares/?os=WIN1164&language=pt&region=BR&device_id="
@@ -25585,7 +25592,7 @@ $formWidth = if ($screen.Width -lt 1000) { 900 } else { 1000 }
 $formHeight = if ($screen.Height -lt 800) { 700 } else { 800 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.17 - REVENDA"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.19 - REVENDA"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26781,7 +26788,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.17 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.19 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26794,7 +26801,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.17"
+Log-Message "LOG" "NOVO NA v6.19"
+Log-Message "SUCESSO" "  Drivers: nova impressora Elgin i9 Full 2, com o driver 1.8.2 e o utilitário 1.2.2.41 oficiais da Elgin; nova Epson TM-T88VII; atualizados os drivers da Elgin i9 e da Bematech MP-4200 HS (1.8.0) e o utilitário da i9 (1.2.2.37)"
 Log-Message "SUCESSO" "  Externos: novo botão Chromin 11, que faz o Chrome gastar menos memória RAM: instala sem cliques e já deixa configurado com o Chrome, o Gestor do iFood, em português e abrindo com o Windows"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
