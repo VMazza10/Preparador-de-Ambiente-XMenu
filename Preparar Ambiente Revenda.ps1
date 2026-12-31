@@ -1,6 +1,6 @@
 ﻿# =============================================================================
 # PREPARADOR XMENU - VERSAO REVENDA
-# Baseado na v6.17
+# Baseado na v6.19
 # Alteracoes Revenda:
 #   - Wallpaper: um dos 3 fundos de revenda (Fundos/revenda-1..3.jpg), sorteado a cada preparo
 #   - Removido: Atalhos de Suporte e Pasta Netcontroll
@@ -16804,8 +16804,12 @@ function Get-CatalogoDrivers {
 
     $secao = "ELGIN"; $corSecao = & $rgb 80 160 255
     & $baixar "  [DRIVER] Elgin i9 / i7  (v1.7.3)" "$baseUrl/Elgin/Elgin_i7_i9_v1.7.3.exe" "Elgin_i7_i9_v1.7.3.exe" $colorElgin
+    # GitHub oficial da Elgin: o 1.7.3 de cima nao traz a i9 FULL 2, so o 1.8.2
+    $i9Full2Url = "https://raw.githubusercontent.com/ElginDeveloperCommunity/Impressoras/master/Impressoras%20N%C3%A3o%20Fiscais/Utilit%C3%A1rios%20Elgin/i9%20FULL%202"
+    & $baixar "  [DRIVER] Elgin i9 Full 2  (v1.8.2 oficial Elgin)" "$i9Full2Url/driver/win%201.8.2.exe" "Elgin_i9_Full_2_Driver_v1.8.2.exe" $colorElgin
     & $baixar "  [DRIVER] Elgin i8  (v7.1.7)" "$baseUrl/Elgin/Elgin_i8_v7.1.7.exe" "Elgin_i8_v7.1.7.exe" $colorElgin
     & $baixar "  [UTILITÁRIO] Elgin i9 Utility  (v1.2.2.24)" "https://github.com/VMazza10/Preparador-de-Ambiente-XMenu/releases/download/Chrome/UTILITY.ELGIN.I9.E.I7.1.exe" "UTILITY.ELGIN.I9.E.I7.1.exe" $colorElginUtil
+    & $baixar "  [UTILITÁRIO] Elgin i9 Full 2 Utility  (v1.2.2.41 oficial Elgin)" "$i9Full2Url/utility/Utility%201.2.2.41.exe" "Elgin_i9_Full_2_Utility_v1.2.2.41.exe" $colorElginUtil
     & $baixar "  [UTILITÁRIO] Elgin i7 / i8 Utility  (v3.2)" "$baseUrl/Utilities/Elgin_i7-i8_Utility_v3.2.exe" "Elgin_i7-i8_Utility_v3.2.exe" $colorElginUtil
 
     $secao = "BEMATECH"; $corSecao = & $rgb 80 200 120
@@ -25585,7 +25589,7 @@ $formWidth = if ($screen.Width -lt 1000) { 900 } else { 1000 }
 $formHeight = if ($screen.Height -lt 800) { 700 } else { 800 }
 
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "Preparador XMenu – Suporte Técnico v6.17 - REVENDA"
+$form.Text = "Preparador XMenu – Suporte Técnico v6.19 - REVENDA"
 $form.Size = New-Object System.Drawing.Size($formWidth, $formHeight)
 $form.StartPosition = "CenterScreen"
 $form.BackColor = [System.Drawing.Color]::FromArgb(25, 25, 30); $form.ForeColor = 'White'
@@ -26781,7 +26785,7 @@ $bXBot.Add_Click({ Show-CorrigirXBot $this })
 [void]$tbl.Controls.Add($bXBot)
 
 # Mensagem de abertura: explica o programa para quem abre pela primeira vez
-Log-Message "INFO" "Preparador XMenu v6.17 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
+Log-Message "INFO" "Preparador XMenu v6.19 - REVENDA - preparo e suporte de computadores com o sistema XMenu"
 foreach ($msgSenha in $Script:LogSenhaPendente) { Log-Message "INFO" $msgSenha }
 Log-Message "INFO" "Senha de abertura: acesso liberado"
 Log-Message "LOG" "==============================================================="
@@ -26794,7 +26798,8 @@ Log-Message "LOG" "  SUPORTE E DIAGNÓSTICO ...... impressoras, rede, SQL, backu
 Log-Message "LOG" "  BUSCAR ..................... digite parte do nome do botão para achar mais rápido (Ctrl+F)"
 Log-Message "LOG" "  Passe o mouse sobre um botão para ver o que ele faz antes de clicar."
 Log-Message "LOG" "---------------------------------------------------------------"
-Log-Message "LOG" "NOVO NA v6.17"
+Log-Message "LOG" "NOVO NA v6.19"
+Log-Message "SUCESSO" "  Drivers: nova impressora Elgin i9 Full 2, com o driver 1.8.2 e o utilitário 1.2.2.41 oficiais da Elgin"
 Log-Message "SUCESSO" "  Externos: novo botão Chromin 11, que faz o Chrome gastar menos memória RAM: instala sem cliques e já deixa configurado com o Chrome, o Gestor do iFood, em português e abrindo com o Windows"
 Log-Message "SUCESSO" "  Drivers XTag (etiqueta): Gainscha / Gprinter atualizado para o 12.9.0 oficial, agora em EXE (saiu o RAR 11.10.0 e o EXE antigo 2020.1); novo driver da Elgin TT042"
 Log-Message "SUCESSO" "  Usuário sa / sa2 do SQL: o texto embaixo dos botões não aparece mais cortado"
